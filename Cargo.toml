@@ -11,7 +11,7 @@ members = [
     "crates/gui/src-tauri",
     "crates/cyndiff",
     "tests"
-]
+, "crates/scanner-api"]
 resolver = "2"
 
 [workspace.package]

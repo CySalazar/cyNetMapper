@@ -7,10 +7,8 @@ use crate::error::{Error, Result, SecurityError};
 use crate::scanner::ScanOptions;
 use crate::types::{IpAddr, Target};
 
-use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
-use tracing::{debug, warn};
 
 /// Security context for validating scan operations
 #[derive(Debug, Clone)]

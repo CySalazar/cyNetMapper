@@ -24,23 +24,23 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State, Window};
 use tokio::sync::broadcast;
 use uuid::Uuid;
-use chrono::{DateTime, Utc};
+
 
 // Core dependencies
 use cynetmapper_core::{
     Config, 
-    scanner::{Scanner, ScanOptions, ScanPhase},
-    types::{Target, PortRange, Protocol as CoreProtocol, IpAddr as CoreIpAddr, PortState, HostState},
-    results::ScanResults as CoreScanResults,
+    scanner::{Scanner, ScanOptions},
+    types::{Target, PortRange, Protocol as CoreProtocol, PortState, HostState},
+
 };
 use std::str::FromStr;
-use cynetmapper_outputs::ScanResults;
+
 
 // GUI modules
 pub mod charts;
@@ -286,7 +286,10 @@ impl AppState {
         config: ScanConfig,
         window: Window,
     ) -> Result<String, GuiError> {
+        tracing::info!("AppState::start_scan called with targets: {:?}", config.targets);
+        
         let scan_id = Uuid::new_v4().to_string();
+        tracing::info!("Generated scan ID: {}", scan_id);
         
         // Create initial progress
         let progress = ScanProgress {
@@ -307,20 +310,27 @@ impl AppState {
         
         // Add to active scans
         self.active_scans.lock().unwrap().insert(scan_id.clone(), progress.clone());
+        tracing::info!("Stored scan progress for ID: {}", scan_id);
         
         // Emit initial progress
         let _ = self.progress_sender.send(progress.clone());
         let _ = window.emit("scan-progress", &progress);
+        tracing::info!("Emitted initial progress for scan ID: {}", scan_id);
         
         // Start the actual scan in a background task
         let state = self.clone();
         let scan_id_clone = scan_id.clone();
+        tracing::info!("Starting background scan task for ID: {}", scan_id);
         tokio::spawn(async move {
-            if let Err(e) = state.execute_scan(scan_id_clone, config, window).await {
-                tracing::error!("Scan execution failed: {}", e);
+            tracing::info!("Background scan task started for ID: {}", scan_id_clone);
+            if let Err(e) = state.execute_scan(scan_id_clone.clone(), config, window).await {
+                tracing::error!("Scan execution failed for ID {}: {}", scan_id_clone, e);
+            } else {
+                tracing::info!("Scan execution completed successfully for ID: {}", scan_id_clone);
             }
         });
         
+        tracing::info!("start_scan returning scan ID: {}", scan_id);
         Ok(scan_id)
     }
     
@@ -331,12 +341,15 @@ impl AppState {
         config: ScanConfig,
         window: Window,
     ) -> GuiResult<()> {
+        tracing::info!("execute_scan started for ID: {} with targets: {:?}", scan_id, config.targets);
+        
         let start_time = Instant::now();
         
         // Update status to running
         self.update_scan_progress(&scan_id, |progress| {
             progress.status = ScanStatus::Running;
         });
+        tracing::info!("Updated scan status to Running for ID: {}", scan_id);
         
         // Parse targets
         let mut targets = Vec::new();
@@ -581,6 +594,7 @@ impl AppState {
     }
     
     /// Convert GUI scan config to probe manager config
+    #[allow(dead_code)]
     fn convert_scan_config(&self, config: &ScanConfig) -> GuiResult<Config> {
         let mut core_config = Config::default();
         
@@ -592,6 +606,7 @@ impl AppState {
     }
     
     /// Parse port specification string
+    #[allow(dead_code)]
     fn parse_ports(&self, port_str: &str) -> GuiResult<Vec<u16>> {
         let mut ports = std::collections::HashSet::new();
         
@@ -638,6 +653,7 @@ impl AppState {
         Ok(result)
     }
     
+    #[allow(dead_code)]
     fn parse_cidr(&self, cidr: &str) -> GuiResult<Vec<cynetmapper_core::types::IpAddr>> {
         let parts: Vec<&str> = cidr.split('/').collect();
         if parts.len() != 2 {
@@ -665,6 +681,7 @@ impl AppState {
         }
     }
     
+    #[allow(dead_code)]
     fn parse_ipv4_cidr(&self, base_ip: std::net::Ipv4Addr, prefix_len: u8) -> GuiResult<Vec<cynetmapper_core::types::IpAddr>> {
         use cynetmapper_core::types::IpAddr;
         let mut ips = Vec::new();
@@ -695,6 +712,7 @@ impl AppState {
         Ok(ips)
     }
     
+    #[allow(dead_code)]
     fn parse_ipv6_cidr(&self, base_ip: std::net::Ipv6Addr, prefix_len: u8) -> GuiResult<Vec<cynetmapper_core::types::IpAddr>> {
         use cynetmapper_core::types::IpAddr;
         
@@ -768,9 +786,7 @@ pub fn init_app() -> tauri::Builder<tauri::Wry> {
             #[cfg(feature = "system-tray")]
             setup_system_tray(app)?;
             
-            // Setup auto-updater if enabled
-            #[cfg(feature = "auto-updater")]
-            setup_auto_updater(app)?;
+            // Auto-updater functionality disabled
             
             // Create results directory
             let app_state: State<AppState> = app.state();
@@ -790,12 +806,7 @@ fn setup_system_tray(_app: &mut tauri::App) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// Setup auto-updater
-#[cfg(feature = "auto-updater")]
-fn setup_auto_updater(_app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    // Auto-updater functionality disabled - plugin not available
-    Ok(())
-}
+// Auto-updater functionality disabled - plugin not available
 
 #[cfg(test)]
 mod tests {

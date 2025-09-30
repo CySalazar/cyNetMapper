@@ -6,7 +6,7 @@ use colored::*;
 use cynetmapper_core::{
     config::Config,
     scanner::{Scanner, ScanOptions},
-    types::{Target, PortRange, IpAddr, Protocol},
+    types::{Target, PortRange, Protocol},
 };
 use std::{
     path::PathBuf,

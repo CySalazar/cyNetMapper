@@ -26,6 +26,7 @@ interface ScanFormData {
 }
 
 export function ScanView() {
+  console.log('🔄 ScanView component loaded');
   const { config, startScan, ui, toggleAdvancedOptions } = useAppStore();
   
   const [formData, setFormData] = useState<ScanFormData>({
@@ -69,16 +70,24 @@ export function ScanView() {
   };
   
   const handleSubmit = async (e: any) => {
+    console.log('🚀 handleSubmit called');
     e.preventDefault();
     
+    console.log('📋 Form data:', formData);
+    console.log('🔍 Validating form...');
+    
     if (!validateForm()) {
+      console.log('❌ Form validation failed');
+      console.log('🚫 Current errors:', errors);
       return;
     }
     
+    console.log('✅ Form validation passed');
     setIsLoading(true);
     
     try {
       const validTargets = formData.targets.filter(target => target.trim() !== '');
+      console.log('🎯 Valid targets:', validTargets);
       
       const scanConfig: ScanConfig = {
         targets: validTargets,
@@ -94,14 +103,24 @@ export function ScanView() {
         ports: formData.custom_ports || undefined,
       };
       
+      console.log('⚙️ Scan config created:', scanConfig);
+      console.log('📞 Calling startScan from store...');
       startScan(scanConfig);
       
+      console.log('📡 Invoking Tauri command start_scan...');
       // Call the Tauri command to start the scan
-      await invoke('start_scan', { config: scanConfig });
+      const result = await invoke('start_scan', { config: scanConfig });
+      console.log('✅ Tauri command completed successfully:', result);
       
     } catch (error) {
-      console.error('Failed to start scan:', error);
+      console.error('❌ Failed to start scan:', error);
+      console.error('🔍 Error details:', {
+        name: (error as any)?.name,
+        message: (error as any)?.message,
+        stack: (error as any)?.stack
+      });
     } finally {
+      console.log('🏁 Setting loading to false');
       setIsLoading(false);
     }
   };

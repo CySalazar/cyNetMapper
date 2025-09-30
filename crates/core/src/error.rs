@@ -1,6 +1,5 @@
 //! Error types for cyNetMapper core
 
-use std::fmt;
 use thiserror::Error;
 
 /// Result type alias for cyNetMapper operations

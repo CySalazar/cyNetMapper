@@ -3,10 +3,9 @@
 //! A command-line tool for comparing cyNetMapper scan results
 //! and generating detailed difference reports.
 
-use std::path::PathBuf;
 use clap::{Arg, Command};
 use cynetmapper_outputs::{
-    ScanResults, ScanDiff, OutputFormat, OutputManager,
+    ScanResults, ScanDiff,
     compare_scan_results, generate_diff_report
 };
 use anyhow::{Context, Result};

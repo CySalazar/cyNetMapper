@@ -4,11 +4,9 @@
 //! validation, conversion, and other common operations used throughout the GUI.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use serde_json::Value;
 
 use crate::{GuiError, GuiResult};
 
@@ -320,6 +318,7 @@ pub fn results_to_chart_data(
 }
 
 /// Generate colors for charts
+#[allow(dead_code)]
 fn generate_colors(count: usize) -> Vec<String> {
     let base_colors = [
         "#3498db", "#e74c3c", "#2ecc71", "#f39c12", "#9b59b6",

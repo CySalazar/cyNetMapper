@@ -3,16 +3,12 @@
 //! This module implements various techniques to evade firewalls and IDS systems,
 //! including packet fragmentation, decoy scanning, and source spoofing.
 
-use crate::config::Config;
-use crate::error::{Error, Result};
-use crate::types::{IpAddr, Protocol};
+use crate::types::IpAddr;
 
 use rand::Rng;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::time::Duration;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Evasion technique configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]

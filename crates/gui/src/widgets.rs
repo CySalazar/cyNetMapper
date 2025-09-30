@@ -5,7 +5,6 @@
 //! data tables, and specialized network scanning widgets.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 

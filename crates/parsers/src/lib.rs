@@ -36,7 +36,6 @@
 //! ```
 
 use std::collections::HashMap;
-use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -256,6 +255,7 @@ pub trait Parser: std::fmt::Debug {
 /// Multi-protocol parser
 #[derive(Debug)]
 pub struct MultiParser {
+    #[allow(dead_code)]
     config: ParserConfig,
     parsers: HashMap<ProtocolType, Box<dyn Parser<Output = ProtocolData>>>,
 }

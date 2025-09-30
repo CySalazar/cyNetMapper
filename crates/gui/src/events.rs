@@ -4,12 +4,12 @@
 //! It handles scan progress updates, system notifications, and other real-time communications.
 
 use serde::{Deserialize, Serialize};
-use tauri::{Manager, Window};
+use tauri::Window;
 use tokio::sync::broadcast;
 use std::time::Duration;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
-use crate::{ScanProgress, ScanStatus, GuiError, GuiResult};
+use crate::{ScanProgress, GuiError, GuiResult};
 
 /// Event types that can be emitted to the frontend
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,6 +223,7 @@ impl EventEmitter {
 #[derive(Debug)]
 pub struct ProgressTracker {
     emitter: EventEmitter,
+    #[allow(dead_code)]
     scan_id: String,
     start_time: std::time::Instant,
     last_update: std::time::Instant,

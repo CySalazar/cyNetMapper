@@ -79,19 +79,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_version() {
-        assert!(!VERSION.is_empty());
-    }
-
-    #[test]
     fn test_user_agent() {
         assert!(USER_AGENT.starts_with("cyNetMapper/"));
     }
 
     #[test]
-    fn test_constants() {
-        assert!(DEFAULT_TIMEOUT > 0);
-        assert!(MAX_CONCURRENCY > 0);
-        assert!(MIN_PROBE_DELAY > 0);
+    fn test_constants_validity() {
+        // Test that constants are reasonable values
+        assert!(DEFAULT_TIMEOUT >= 1 && DEFAULT_TIMEOUT <= 3600);
+        assert!(MAX_CONCURRENCY >= 1 && MAX_CONCURRENCY <= 10000);
+        assert!(MIN_PROBE_DELAY >= 1 && MIN_PROBE_DELAY <= 1000);
     }
 }

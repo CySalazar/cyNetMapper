@@ -3,7 +3,7 @@
 //! This module handles loading, saving, and managing application configuration,
 //! including user preferences, scan defaults, and application settings.
 
-use std::collections::HashMap;
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};

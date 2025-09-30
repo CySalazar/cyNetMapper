@@ -79,6 +79,7 @@ tokio-test = { workspace = true }
 proptest = { workspace = true }
 criterion = { workspace = true }
 hex-literal = "0.4"
+serde_json = { workspace = true }
 
 [features]
 default = ["http-parser", "dns-parser", "tls-parser"]

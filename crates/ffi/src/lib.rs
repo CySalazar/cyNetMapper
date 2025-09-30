@@ -46,7 +46,7 @@ use once_cell::sync::Lazy;
 use std::sync::RwLock;
 
 // Core dependencies
-use cynetmapper_core::{Config, error::Error as CoreError};
+use cynetmapper_core::Config;
 use cynetmapper_probes::{ProbeManager, ProbeManagerConfig};
 use cynetmapper_outputs::ScanResults;
 
@@ -217,14 +217,14 @@ pub extern "C" fn cynetmapper_scan(
     let options = unsafe { &*options };
     
     // Convert C options to Rust options
-    let rust_options = match convert_scan_options(options) {
+    let _rust_options = match convert_scan_options(options) {
         Ok(opts) => opts,
         Err(_) => return ptr::null_mut(),
     };
     
     // Get scanner from registry
     let scanner_registry = SCANNER_REGISTRY.read().unwrap();
-    let scanner = match scanner_registry.get(&handle.id) {
+    let _scanner = match scanner_registry.get(&handle.id) {
         Some(scanner) => scanner.clone(),
         None => return ptr::null_mut(),
     };
@@ -297,7 +297,7 @@ pub extern "C" fn cynetmapper_get_last_error() -> *const c_char {
 
 /// Convert C scan options to Rust options
 fn convert_scan_options(c_options: &CScanOptions) -> FfiResult<ProbeManagerConfig> {
-    let target = if c_options.target.is_null() {
+    let _target = if c_options.target.is_null() {
         return Err(FfiError::InvalidArgument("Target is null".to_string()));
     } else {
         unsafe {

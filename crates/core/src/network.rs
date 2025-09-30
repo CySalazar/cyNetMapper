@@ -4,7 +4,6 @@ use crate::error::{Error, NetworkError, Result};
 use crate::types::{IpAddr, Protocol};
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::str::FromStr;
 use std::time::{Duration, Instant};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::timeout;
@@ -259,12 +258,9 @@ impl NetworkScanner {
             
             // Use a simple approach for reverse DNS
             match tokio::task::spawn_blocking(move || {
-                use std::ffi::CString;
-                use std::ptr;
-                
                 // For now, use a simple approach that works on most systems
                 // In a production system, you'd want to use a proper DNS library
-                let addr_str = socket_addr.ip().to_string();
+                let _addr_str = socket_addr.ip().to_string();
                 
                 // For MVP, return a placeholder hostname
                  // In production, implement proper PTR record lookup using a DNS library
@@ -329,7 +325,6 @@ impl NetworkScanner {
         #[cfg(unix)]
         {
             use std::ffi::CStr;
-            use std::mem;
             use std::ptr;
             
             unsafe {

@@ -2,8 +2,8 @@
 
 use crate::config::Config;
 use crate::error::{Error, ParseError, Result};
-use crate::network::{NetworkScanner, ConnectionResult};
-use crate::results::{HostResult, DiscoveryMethod, ScanMetadata};
+use crate::network::NetworkScanner;
+use crate::results::DiscoveryMethod;
 use crate::timing::{TimingController, ScanPhase};
 use crate::types::{IpAddr, Target, HostState};
 

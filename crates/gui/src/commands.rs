@@ -5,17 +5,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use serde_json::Value;
 use tauri::{State, Window};
-use uuid::Uuid;
 
 use crate::{
-    AppState, GuiError, GuiResult, ScanConfig, ScanProgress, ScanStatus,
+    AppState, ScanConfig, ScanProgress, ScanStatus,
     GuiHostInfo, ChartData, NetworkTopology, AppConfig
 };
-use cynetmapper_outputs::{OutputManager, OutputFormat, PortState};
+use cynetmapper_outputs::PortState;
 
 /// Start a new network scan
 #[tauri::command]
@@ -24,10 +21,44 @@ pub async fn start_scan(
     state: State<'_, AppState>,
     window: Window,
 ) -> Result<String, String> {
-    state
-        .start_scan(config, window)
-        .await
-        .map_err(|e| e.to_string())
+    tracing::info!("start_scan command called with config: {:?}", config);
+    
+    // Avvia la scansione
+    match state.start_scan(config.clone(), window.clone()).await {
+        Ok(scan_id) => {
+            tracing::info!("Scan started successfully with ID: {}", scan_id);
+
+            // Invia eventi di progresso leggendo direttamente dallo stato
+            let win_clone = window.clone();
+            use std::sync::Arc;
+            let scan_id_clone = scan_id.clone();
+            let state_arc = Arc::new(state.inner().clone());
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    {
+                        let scans = state_arc.active_scans.lock().unwrap();
+                        if let Some(progress) = scans.get(&scan_id_clone) {
+                            if let Err(e) = win_clone.emit("scan_progress", &progress) {
+                                tracing::error!("Errore nell'invio evento scan_progress: {}", e);
+                            }
+                            if progress.progress_percentage >= 100.0 || progress.status != crate::ScanStatus::Running {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            });
+
+            Ok(scan_id)
+        }
+        Err(e) => {
+            tracing::error!("Failed to start scan: {}", e);
+            Err(e.to_string())
+        }
+    }
 }
 
 /// Stop an active scan
@@ -163,8 +194,8 @@ pub async fn export_results(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let results = state.scan_results.lock().unwrap();
-    if let Some(scan_results) = results.get(&scan_id) {
-        let path = PathBuf::from(file_path);
+    if let Some(_scan_results) = results.get(&scan_id) {
+        let _path = PathBuf::from(file_path);
         
         match format.as_str() {
             "json" => {

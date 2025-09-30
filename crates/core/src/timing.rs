@@ -180,7 +180,7 @@ impl TimingController {
     }
     
     /// Acquire concurrency permit
-    pub async fn acquire_concurrency_permit(&self) -> Result<tokio::sync::SemaphorePermit> {
+    pub async fn acquire_concurrency_permit(&self) -> Result<tokio::sync::SemaphorePermit<'_>> {
         self.concurrency_limiter.acquire().await
             .map_err(|e| Error::Internal { message: format!("Failed to acquire concurrency permit: {}", e) })
     }

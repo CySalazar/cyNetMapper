@@ -1,6 +1,6 @@
 //! Core scanning engine for cyNetMapper
 
-use crate::config::{Config, ScanProfile, TimingTemplate};
+use crate::config::{Config, ScanProfile};
 use crate::error::{Error, Result};
 use crate::evasion::{EvasionConfig, EvasionManager};
 use crate::network::NetworkScanner;
@@ -11,12 +11,12 @@ use crate::timing::TimingController;
 use crate::types::{HostState, IpAddr, PortRange, PortState, Protocol, Target};
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{mpsc, RwLock};
 use tokio::time::timeout;
-use tracing::{debug, error, info, warn};
+use tracing::{info, warn};
 use uuid::Uuid;
 
 /// Main scanning engine
@@ -1037,11 +1037,11 @@ impl Scanner {
                  let target_addr = SocketAddr::new(host.into(), port);
                  
                  // Use custom source port if configured
-                  let bind_addr = if let Some(source_ip) = evasion_manager.get_spoofed_source() {
-                      SocketAddr::new(source_ip.into(), 0)
-                  } else {
-                      SocketAddr::new("0.0.0.0".parse().unwrap(), 0)
-                  };
+                  let _bind_addr = if let Some(source_ip) = evasion_manager.get_spoofed_source() {
+                     SocketAddr::new(source_ip.into(), 0)
+                 } else {
+                     SocketAddr::new("0.0.0.0".parse().unwrap(), 0)
+                 };
                  
                  // Apply timing randomization
                  let delay = evasion_manager.get_random_delay();
@@ -1058,13 +1058,13 @@ impl Scanner {
                  // UDP scanning with evasion techniques
                  use tokio::net::UdpSocket;
                  
-                 let bind_addr = if let Some(source_ip) = evasion_manager.get_spoofed_source() {
-                      format!("{}:0", source_ip)
-                  } else {
-                      "0.0.0.0:0".to_string()
-                  };
+                 let _bind_addr = if let Some(source_ip) = evasion_manager.get_spoofed_source() {
+                     format!("{}:0", source_ip)
+                 } else {
+                     "0.0.0.0:0".to_string()
+                 };
                  
-                 let socket = UdpSocket::bind(&bind_addr).await
+                 let socket = UdpSocket::bind(&_bind_addr).await
                        .map_err(|e| Error::Network(crate::error::NetworkError::SocketCreationFailed { reason: e.to_string() }))?;
                    
                  let target_addr = SocketAddr::new(host.into(), port);
@@ -1315,15 +1315,15 @@ mod tests {
         let config = Config::default();
         let scanner = Scanner::new(config).unwrap();
         
-        let start = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1));
+        let _start = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1));
         let end = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10));
         
-        let ips = scanner.expand_ip_range(start, end).unwrap();
+        let ips = scanner.expand_ip_range(_start, end).unwrap();
         assert_eq!(ips.len(), 10);
         
         // Test invalid range
         let large_end = IpAddr::V4(Ipv4Addr::new(192, 168, 2, 1));
-        assert!(scanner.expand_ip_range(start, large_end).is_err()); // Too large
+        assert!(scanner.expand_ip_range(_start, large_end).is_err()); // Too large
     }
 
     #[test]

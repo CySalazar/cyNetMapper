@@ -5,16 +5,16 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
-use uuid::Uuid;
+
 
 use crate::{
     AppConfig, GuiError, GuiResult, ScanConfig, ScanProgress, ScanStatus,
-    GuiHostInfo, events::GuiEvent,
+    events::GuiEvent,
 };
 use cynetmapper_core::ScanResults;
 
