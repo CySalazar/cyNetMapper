@@ -63,15 +63,13 @@ export function App() {
             max_scan_history: 100,
             default_scan_config: {
               targets: [],
-              scan_type: 'TcpConnect' as const,
-              timing: 'Normal' as const,
-              discovery_method: 'Ping' as const,
+              scan_type: 'Quick' as const,
               max_concurrent: 100,
-              timeout_ms: 30000,
+              timeout_ms: 5000,
               enable_service_detection: true,
-              enable_os_detection: true,
-              enable_version_detection: false,
-              output_format: ['Json' as const]
+              enable_os_fingerprinting: false,
+              enable_banner_grabbing: true,
+              output_format: 'json',
             },
             ui_preferences: {
               sidebar_collapsed: false,

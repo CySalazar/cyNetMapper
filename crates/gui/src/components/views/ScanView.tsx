@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/tauri';
+import toast from 'react-hot-toast';
 import { useAppStore } from '../../stores/appStore';
 import {
   PlayIcon,
@@ -13,16 +14,13 @@ import { ScanConfig } from '../../types';
 interface ScanFormData {
   targets: string[];
   scan_type: string;
-  timing: string;
-  discovery_method: string;
   max_concurrent: number;
   timeout_ms: number;
   enable_service_detection: boolean;
-  enable_os_detection: boolean;
-  enable_version_detection: boolean;
-  output_format: string[];
+  enable_os_fingerprinting: boolean;
+  enable_banner_grabbing: boolean;
+  output_format: string;
   custom_ports?: string;
-  exclude_hosts?: string;
 }
 
 export function ScanView() {
@@ -31,17 +29,14 @@ export function ScanView() {
   
   const [formData, setFormData] = useState<ScanFormData>({
     targets: [''],
-    scan_type: config?.default_scan_config?.scan_type || 'TcpConnect',
-    timing: config?.default_scan_config?.timing || 'Normal',
-    discovery_method: config?.default_scan_config?.discovery_method || 'Ping',
+    scan_type: config?.default_scan_config?.scan_type || 'Quick',
     max_concurrent: config?.default_scan_config?.max_concurrent || 100,
-    timeout_ms: config?.default_scan_config?.timeout_ms || 3000,
-    enable_service_detection: config?.default_scan_config?.enable_service_detection || true,
-    enable_os_detection: config?.default_scan_config?.enable_os_detection || false,
-    enable_version_detection: config?.default_scan_config?.enable_version_detection || true,
-    output_format: config?.default_scan_config?.output_format || ['Json'],
+    timeout_ms: config?.default_scan_config?.timeout_ms || 5000,
+    enable_service_detection: config?.default_scan_config?.enable_service_detection ?? true,
+    enable_os_fingerprinting: config?.default_scan_config?.enable_os_fingerprinting ?? false,
+    enable_banner_grabbing: config?.default_scan_config?.enable_banner_grabbing ?? true,
+    output_format: config?.default_scan_config?.output_format || 'json',
     custom_ports: '',
-    exclude_hosts: '',
   });
   
   const [isLoading, setIsLoading] = useState(false);
@@ -87,40 +82,28 @@ export function ScanView() {
     
     try {
       const validTargets = formData.targets.filter(target => target.trim() !== '');
-      console.log('🎯 Valid targets:', validTargets);
-      
+
       const scanConfig: ScanConfig = {
         targets: validTargets,
         scan_type: formData.scan_type as any,
-        timing: formData.timing as any,
-        discovery_method: formData.discovery_method as any,
         max_concurrent: formData.max_concurrent,
         timeout_ms: formData.timeout_ms,
         enable_service_detection: formData.enable_service_detection,
-        enable_os_detection: formData.enable_os_detection,
-        enable_version_detection: formData.enable_version_detection,
-        output_format: formData.output_format as any[],
+        enable_os_fingerprinting: formData.enable_os_fingerprinting,
+        enable_banner_grabbing: formData.enable_banner_grabbing,
+        output_format: formData.output_format,
         ports: formData.custom_ports || undefined,
       };
-      
-      console.log('⚙️ Scan config created:', scanConfig);
-      console.log('📞 Calling startScan from store...');
-      startScan(scanConfig);
-      
-      console.log('📡 Invoking Tauri command start_scan...');
-      // Call the Tauri command to start the scan
+
+      // Call Tauri command first, then update store state on success
       const result = await invoke('start_scan', { config: scanConfig });
-      console.log('✅ Tauri command completed successfully:', result);
-      
+      console.log('Scan started successfully:', result);
+      startScan(scanConfig);
+
     } catch (error) {
-      console.error('❌ Failed to start scan:', error);
-      console.error('🔍 Error details:', {
-        name: (error as any)?.name,
-        message: (error as any)?.message,
-        stack: (error as any)?.stack
-      });
+      console.error('Failed to start scan:', error);
+      toast.error(`Failed to start scan: ${(error as any)?.message || error}`);
     } finally {
-      console.log('🏁 Setting loading to false');
       setIsLoading(false);
     }
   };
@@ -219,49 +202,14 @@ export function ScanView() {
                 onChange={(e) => setFormData(prev => ({ ...prev, scan_type: e.target.value }))}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
               >
-                <option value="TcpConnect">TCP Connect</option>
-                <option value="TcpSyn">TCP SYN</option>
-                <option value="UdpScan">UDP Scan</option>
-                <option value="TcpAck">TCP ACK</option>
-                <option value="TcpFin">TCP FIN</option>
+                <option value="Quick">Quick Scan</option>
+                <option value="Full">Full Scan</option>
+                <option value="Custom">Custom</option>
+                <option value="Stealth">Stealth</option>
+                <option value="Aggressive">Aggressive</option>
               </select>
             </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Timing Template
-              </label>
-              <select
-                value={formData.timing}
-                onChange={(e) => setFormData(prev => ({ ...prev, timing: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-              >
-                <option value="Paranoid">Paranoid (T0)</option>
-                <option value="Sneaky">Sneaky (T1)</option>
-                <option value="Polite">Polite (T2)</option>
-                <option value="Normal">Normal (T3)</option>
-                <option value="Aggressive">Aggressive (T4)</option>
-                <option value="Insane">Insane (T5)</option>
-              </select>
-            </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Discovery Method
-              </label>
-              <select
-                value={formData.discovery_method}
-                onChange={(e) => setFormData(prev => ({ ...prev, discovery_method: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-              >
-                <option value="Ping">ICMP Ping</option>
-                <option value="TcpSyn">TCP SYN</option>
-                <option value="TcpAck">TCP ACK</option>
-                <option value="ArpScan">ARP Scan</option>
-                <option value="None">No Discovery</option>
-              </select>
-            </div>
-            
+
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 Custom Ports
@@ -323,20 +271,8 @@ export function ScanView() {
                 )}
               </div>
               
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Exclude Hosts
-                </label>
-                <input
-                  type="text"
-                  value={formData.exclude_hosts}
-                  onChange={(e) => setFormData(prev => ({ ...prev, exclude_hosts: e.target.value }))}
-                  placeholder="e.g., 192.168.1.1,192.168.1.254"
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                />
-              </div>
             </div>
-            
+
             {/* Detection Options */}
             <div className="mt-6">
               <h3 className="text-md font-medium text-gray-900 dark:text-white mb-3">
@@ -354,28 +290,28 @@ export function ScanView() {
                     Enable Service Detection
                   </span>
                 </label>
-                
+
                 <label className="flex items-center">
                   <input
                     type="checkbox"
-                    checked={formData.enable_os_detection}
-                    onChange={(e) => setFormData(prev => ({ ...prev, enable_os_detection: e.target.checked }))}
+                    checked={formData.enable_os_fingerprinting}
+                    onChange={(e) => setFormData(prev => ({ ...prev, enable_os_fingerprinting: e.target.checked }))}
                     className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
                   />
                   <span className="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Enable OS Detection
+                    Enable OS Fingerprinting
                   </span>
                 </label>
-                
+
                 <label className="flex items-center">
                   <input
                     type="checkbox"
-                    checked={formData.enable_version_detection}
-                    onChange={(e) => setFormData(prev => ({ ...prev, enable_version_detection: e.target.checked }))}
+                    checked={formData.enable_banner_grabbing}
+                    onChange={(e) => setFormData(prev => ({ ...prev, enable_banner_grabbing: e.target.checked }))}
                     className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
                   />
                   <span className="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Enable Version Detection
+                    Enable Banner Grabbing
                   </span>
                 </label>
               </div>

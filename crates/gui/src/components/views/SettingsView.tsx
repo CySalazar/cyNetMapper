@@ -13,20 +13,18 @@ import { AppConfig } from '../../types';
 interface SettingsFormData {
   // Scan defaults
   default_scan_type: string;
-  default_timing: string;
-  default_discovery_method: string;
   default_max_concurrent: number;
   default_timeout_ms: number;
   default_enable_service_detection: boolean;
-  default_enable_os_detection: boolean;
-  default_enable_version_detection: boolean;
-  
+  default_enable_os_fingerprinting: boolean;
+  default_enable_banner_grabbing: boolean;
+
   // UI preferences
   theme: string;
   auto_refresh_interval: number;
   show_notifications: boolean;
   sound_enabled: boolean;
-  
+
   // Advanced
   log_level: string;
   max_scan_history: number;
@@ -39,14 +37,12 @@ export function SettingsView() {
   
   const [formData, setFormData] = useState<SettingsFormData>({
     // Scan defaults
-    default_scan_type: config?.default_scan_config?.scan_type || 'TcpConnect',
-    default_timing: config?.default_scan_config?.timing || 'Normal',
-    default_discovery_method: config?.default_scan_config?.discovery_method || 'Ping',
+    default_scan_type: config?.default_scan_config?.scan_type || 'Quick',
     default_max_concurrent: config?.default_scan_config?.max_concurrent || 100,
-    default_timeout_ms: config?.default_scan_config?.timeout_ms || 3000,
-    default_enable_service_detection: config?.default_scan_config?.enable_service_detection || true,
-    default_enable_os_detection: config?.default_scan_config?.enable_os_detection || false,
-    default_enable_version_detection: config?.default_scan_config?.enable_version_detection || true,
+    default_timeout_ms: config?.default_scan_config?.timeout_ms || 5000,
+    default_enable_service_detection: config?.default_scan_config?.enable_service_detection ?? true,
+    default_enable_os_fingerprinting: config?.default_scan_config?.enable_os_fingerprinting ?? false,
+    default_enable_banner_grabbing: config?.default_scan_config?.enable_banner_grabbing ?? true,
     
     // UI preferences
     theme: ui?.theme || 'system',
@@ -79,14 +75,12 @@ export function SettingsView() {
         default_scan_config: {
           targets: [],
           scan_type: formData.default_scan_type as any,
-          timing: formData.default_timing as any,
-          discovery_method: formData.default_discovery_method as any,
           max_concurrent: formData.default_max_concurrent,
           timeout_ms: formData.default_timeout_ms,
           enable_service_detection: formData.default_enable_service_detection,
-          enable_os_detection: formData.default_enable_os_detection,
-          enable_version_detection: formData.default_enable_version_detection,
-          output_format: [formData.export_format as any],
+          enable_os_fingerprinting: formData.default_enable_os_fingerprinting,
+          enable_banner_grabbing: formData.default_enable_banner_grabbing,
+          output_format: formData.export_format,
         },
         log_level: formData.log_level as any,
         max_scan_history: formData.max_scan_history,
@@ -118,14 +112,12 @@ export function SettingsView() {
   
   const handleReset = () => {
     setFormData({
-      default_scan_type: 'TcpConnect',
-      default_timing: 'Normal',
-      default_discovery_method: 'Ping',
+      default_scan_type: 'Quick',
       default_max_concurrent: 100,
-      default_timeout_ms: 3000,
+      default_timeout_ms: 5000,
       default_enable_service_detection: true,
-      default_enable_os_detection: false,
-      default_enable_version_detection: true,
+      default_enable_os_fingerprinting: false,
+      default_enable_banner_grabbing: true,
       theme: 'system',
       auto_refresh_interval: 5000,
       show_notifications: true,
@@ -346,49 +338,14 @@ export function SettingsView() {
                     onChange={(e) => handleInputChange('default_scan_type', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                   >
-                    <option value="TcpConnect">TCP Connect</option>
-                    <option value="TcpSyn">TCP SYN</option>
-                    <option value="UdpScan">UDP Scan</option>
-                    <option value="TcpAck">TCP ACK</option>
-                    <option value="TcpFin">TCP FIN</option>
+                    <option value="Quick">Quick Scan</option>
+                    <option value="Full">Full Scan</option>
+                    <option value="Custom">Custom</option>
+                    <option value="Stealth">Stealth</option>
+                    <option value="Aggressive">Aggressive</option>
                   </select>
                 </div>
-                
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Timing Template
-                  </label>
-                  <select
-                    value={formData.default_timing}
-                    onChange={(e) => handleInputChange('default_timing', e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                  >
-                    <option value="Paranoid">Paranoid (T0)</option>
-                    <option value="Sneaky">Sneaky (T1)</option>
-                    <option value="Polite">Polite (T2)</option>
-                    <option value="Normal">Normal (T3)</option>
-                    <option value="Aggressive">Aggressive (T4)</option>
-                    <option value="Insane">Insane (T5)</option>
-                  </select>
-                </div>
-                
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Discovery Method
-                  </label>
-                  <select
-                    value={formData.default_discovery_method}
-                    onChange={(e) => handleInputChange('default_discovery_method', e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-                  >
-                    <option value="Ping">ICMP Ping</option>
-                    <option value="TcpSyn">TCP SYN</option>
-                    <option value="TcpAck">TCP ACK</option>
-                    <option value="ArpScan">ARP Scan</option>
-                    <option value="None">No Discovery</option>
-                  </select>
-                </div>
-                
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                     Max Concurrent Connections
@@ -402,7 +359,7 @@ export function SettingsView() {
                     className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                   />
                 </div>
-                
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                     Timeout (ms)
@@ -412,18 +369,18 @@ export function SettingsView() {
                     min="100"
                     max="60000"
                     value={formData.default_timeout_ms}
-                    onChange={(e) => handleInputChange('default_timeout_ms', parseInt(e.target.value) || 3000)}
+                    onChange={(e) => handleInputChange('default_timeout_ms', parseInt(e.target.value) || 5000)}
                     className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                   />
                 </div>
               </div>
             </div>
-            
+
             <div>
               <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4">
                 Detection Options
               </h3>
-              
+
               <div className="space-y-4">
                 <label className="flex items-center">
                   <input
@@ -436,28 +393,28 @@ export function SettingsView() {
                     Enable service detection by default
                   </span>
                 </label>
-                
+
                 <label className="flex items-center">
                   <input
                     type="checkbox"
-                    checked={formData.default_enable_os_detection}
-                    onChange={(e) => handleInputChange('default_enable_os_detection', e.target.checked)}
+                    checked={formData.default_enable_os_fingerprinting}
+                    onChange={(e) => handleInputChange('default_enable_os_fingerprinting', e.target.checked)}
                     className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
                   />
                   <span className="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Enable OS detection by default
+                    Enable OS fingerprinting by default
                   </span>
                 </label>
-                
+
                 <label className="flex items-center">
                   <input
                     type="checkbox"
-                    checked={formData.default_enable_version_detection}
-                    onChange={(e) => handleInputChange('default_enable_version_detection', e.target.checked)}
+                    checked={formData.default_enable_banner_grabbing}
+                    onChange={(e) => handleInputChange('default_enable_banner_grabbing', e.target.checked)}
                     className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
                   />
                   <span className="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Enable version detection by default
+                    Enable banner grabbing by default
                   </span>
                 </label>
               </div>

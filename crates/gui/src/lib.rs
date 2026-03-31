@@ -139,7 +139,7 @@ pub enum ScanStatus {
 #[derive(Debug)]
 pub struct AppState {
     pub active_scans: Arc<Mutex<HashMap<String, ScanProgress>>>,
-    pub scan_results: Arc<Mutex<HashMap<String, cynetmapper_outputs::ScanResults>>>,
+    pub scan_results: Arc<Mutex<HashMap<String, cynetmapper_core::results::ScanResults>>>,
     pub config: Arc<Mutex<AppConfig>>,
     pub progress_sender: broadcast::Sender<ScanProgress>,
 }
@@ -309,7 +309,9 @@ impl AppState {
         };
         
         // Add to active scans
-        self.active_scans.lock().unwrap().insert(scan_id.clone(), progress.clone());
+        self.active_scans.lock()
+            .map_err(|e| GuiError::ScanError(format!("Failed to lock active scans: {}", e)))?
+            .insert(scan_id.clone(), progress.clone());
         tracing::info!("Stored scan progress for ID: {}", scan_id);
         
         // Emit initial progress
@@ -546,18 +548,20 @@ impl AppState {
             
             // Check if scan was cancelled
             {
-                let scans = self.active_scans.lock().unwrap();
-                if let Some(progress) = scans.get(&scan_id) {
-                    if progress.status == ScanStatus::Cancelled {
-                        return Ok(());
+                if let Ok(scans) = self.active_scans.lock() {
+                    if let Some(progress) = scans.get(&scan_id) {
+                        if progress.status == ScanStatus::Cancelled {
+                            return Ok(());
+                        }
                     }
                 }
             }
         }
         
-        // Store the complete scan results (keeping as core results for now)
-        // TODO: Implement proper conversion when needed
-        // self.scan_results.lock().unwrap().insert(scan_id.clone(), scan_results);
+        // Store the complete scan results
+        if let Ok(mut results_map) = self.scan_results.lock() {
+            results_map.insert(scan_id.clone(), scan_results.clone());
+        }
         
         let hosts_up = scan_results.hosts.iter().filter(|h| matches!(h.state, HostState::Up)).count();
         let open_ports_count = scan_results.ports.iter().filter(|p| matches!(p.state, PortState::Open)).count();
@@ -774,7 +778,7 @@ pub fn init_app() -> tauri::Builder<tauri::Wry> {
             commands::get_active_scans,
             commands::get_scan_results,
             commands::export_results,
-            commands::get_config,
+            commands::get_app_config,
             commands::update_config,
             commands::get_chart_data,
             commands::get_network_topology,
@@ -790,7 +794,8 @@ pub fn init_app() -> tauri::Builder<tauri::Wry> {
             
             // Create results directory
             let app_state: State<AppState> = app.state();
-            let config = app_state.config.lock().unwrap();
+            let config = app_state.config.lock()
+                .map_err(|e| format!("Failed to lock config: {}", e))?;
             if let Err(e) = std::fs::create_dir_all(&config.results_directory) {
                 tracing::warn!("Failed to create results directory: {}", e);
             }

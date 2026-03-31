@@ -61,7 +61,7 @@ export function Sidebar({ className = '' }: SidebarProps) {
       badge: currentScanResults?.hosts?.length || 0,
     },
     {
-      id: 'topology',
+      id: 'network-map',
       label: 'Network Map',
       icon: GlobeAltIcon,
     },

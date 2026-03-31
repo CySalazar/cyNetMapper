@@ -10,9 +10,9 @@ use tauri::{State, Window};
 
 use crate::{
     AppState, ScanConfig, ScanProgress, ScanStatus,
-    GuiHostInfo, ChartData, NetworkTopology, AppConfig
+    GuiHostInfo, GuiPortInfo, ChartData, NetworkTopology, AppConfig
 };
-use cynetmapper_outputs::PortState;
+use cynetmapper_core::types::PortState;
 
 /// Start a new network scan
 #[tauri::command]
@@ -36,10 +36,10 @@ pub async fn start_scan(
             tauri::async_runtime::spawn(async move {
                 loop {
                     {
-                        let scans = state_arc.active_scans.lock().unwrap();
+                        let Ok(scans) = state_arc.active_scans.lock() else { break; };
                         if let Some(progress) = scans.get(&scan_id_clone) {
-                            if let Err(e) = win_clone.emit("scan_progress", &progress) {
-                                tracing::error!("Errore nell'invio evento scan_progress: {}", e);
+                            if let Err(e) = win_clone.emit("scan-progress", &progress) {
+                                tracing::error!("Errore nell'invio evento scan-progress: {}", e);
                             }
                             if progress.progress_percentage >= 100.0 || progress.status != crate::ScanStatus::Running {
                                 break;
@@ -67,7 +67,8 @@ pub async fn stop_scan(
     scan_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut scans = state.active_scans.lock().unwrap();
+    let mut scans = state.active_scans.lock()
+        .map_err(|e| format!("Failed to lock active scans: {}", e))?;
     if let Some(progress) = scans.get_mut(&scan_id) {
         progress.status = ScanStatus::Cancelled;
         Ok(())
@@ -82,7 +83,8 @@ pub async fn pause_scan(
     scan_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut scans = state.active_scans.lock().unwrap();
+    let mut scans = state.active_scans.lock()
+        .map_err(|e| format!("Failed to lock active scans: {}", e))?;
     if let Some(progress) = scans.get_mut(&scan_id) {
         if progress.status == ScanStatus::Running {
             progress.status = ScanStatus::Paused;
@@ -101,7 +103,8 @@ pub async fn resume_scan(
     scan_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut scans = state.active_scans.lock().unwrap();
+    let mut scans = state.active_scans.lock()
+        .map_err(|e| format!("Failed to lock active scans: {}", e))?;
     if let Some(progress) = scans.get_mut(&scan_id) {
         if progress.status == ScanStatus::Paused {
             progress.status = ScanStatus::Running;
@@ -120,7 +123,8 @@ pub async fn get_scan_progress(
     scan_id: String,
     state: State<'_, AppState>,
 ) -> Result<Option<ScanProgress>, String> {
-    let scans = state.active_scans.lock().unwrap();
+    let scans = state.active_scans.lock()
+        .map_err(|e| format!("Failed to lock active scans: {}", e))?;
     Ok(scans.get(&scan_id).cloned())
 }
 
@@ -129,7 +133,8 @@ pub async fn get_scan_progress(
 pub async fn get_active_scans(
     state: State<'_, AppState>,
 ) -> Result<Vec<ScanProgress>, String> {
-    let scans = state.active_scans.lock().unwrap();
+    let scans = state.active_scans.lock()
+        .map_err(|e| format!("Failed to lock active scans: {}", e))?;
     Ok(scans.values().cloned().collect())
 }
 
@@ -139,44 +144,42 @@ pub async fn get_scan_results(
     scan_id: String,
     state: State<'_, AppState>,
 ) -> Result<Option<Vec<GuiHostInfo>>, String> {
-    let results = state.scan_results.lock().unwrap();
+    let results = state.scan_results.lock()
+        .map_err(|e| format!("Failed to lock scan results: {}", e))?;
     if let Some(scan_results) = results.get(&scan_id) {
-        // Convert core ScanResults to GUI format
+        // Group ports by host address (core stores them separately)
+        let mut host_ports: HashMap<String, Vec<&cynetmapper_core::results::PortResult>> = HashMap::new();
+        for port_result in &scan_results.ports {
+            host_ports.entry(port_result.address.ip().to_string())
+                .or_default()
+                .push(port_result);
+        }
+
         let gui_hosts = scan_results.hosts.iter().map(|host| {
-            GuiHostInfo {
-                address: host.address.to_string(),
-                hostname: host.hostnames.first().cloned(),
-                state: format!("{:?}", host.state),
-                ports: host.ports.iter().map(|port| {
-                    crate::GuiPortInfo {
-                        port: port.port,
+            let addr_str = host.address.to_string();
+            let ports = host_ports.get(&addr_str).map(|ports| {
+                ports.iter().map(|port| {
+                    GuiPortInfo {
+                        port: port.address.port(),
                         protocol: format!("{:?}", port.protocol).to_lowercase(),
                         state: format!("{:?}", port.state),
-                        service: port.service.as_ref().map(|s| s.name.clone()),
-                        version: port.service.as_ref().and_then(|s| s.version.clone()),
+                        service: port.service.clone(),
+                        version: port.version.clone(),
                         banner: port.banner.clone(),
                         response_time: port.response_time,
-                        confidence: Some(port.service.as_ref().map(|s| s.confidence).unwrap_or(0.0)),
+                        confidence: None,
                     }
-                }).collect(),
-                os_fingerprint: host.os_fingerprint.as_ref().map(|os| {
-                    crate::GuiOsFingerprint {
-                        family: os.family.clone(),
-                        version: os.version.clone(),
-                        device_type: os.device_type.clone(),
-                        confidence: os.confidence,
-                         details: {
-                             let mut details = HashMap::new();
-                             details.insert("family".to_string(), os.family.clone());
-                             if let Some(version) = &os.version {
-                                 details.insert("version".to_string(), version.clone());
-                             }
-                             details
-                         },
-                    }
-                }),
-                response_time: host.response_times.first().copied(),
-                last_seen: None, // Not available in HostResult
+                }).collect()
+            }).unwrap_or_default();
+
+            GuiHostInfo {
+                address: addr_str,
+                hostname: host.hostname.clone(),
+                state: format!("{:?}", host.state),
+                ports,
+                os_fingerprint: None,
+                response_time: host.response_time,
+                last_seen: None,
             }
         }).collect();
         Ok(Some(gui_hosts))
@@ -193,20 +196,23 @@ pub async fn export_results(
     file_path: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let results = state.scan_results.lock().unwrap();
-    if let Some(_scan_results) = results.get(&scan_id) {
-        let _path = PathBuf::from(file_path);
-        
+    let results = state.scan_results.lock()
+        .map_err(|e| format!("Failed to lock scan results: {}", e))?;
+    if let Some(scan_results) = results.get(&scan_id) {
+        let path = PathBuf::from(file_path);
+
         match format.as_str() {
             "json" => {
-                // TODO: Implement proper JSON export
-                return Err("JSON export not yet implemented".to_string());
+                let json = serde_json::to_string_pretty(scan_results)
+                    .map_err(|e| format!("Failed to serialize results: {}", e))?;
+                std::fs::write(&path, json)
+                    .map_err(|e| format!("Failed to write file: {}", e))?;
+                Ok(())
             },
             "xml" => {
-                // TODO: Implement proper XML export
-                return Err("XML export not yet implemented".to_string());
+                Err("XML export not yet implemented".to_string())
             },
-            _ => return Err("Unsupported export format".to_string()),
+            _ => Err("Unsupported export format".to_string()),
          }
     } else {
         Err("Scan results not found".to_string())
@@ -215,10 +221,11 @@ pub async fn export_results(
 
 /// Get application configuration
 #[tauri::command]
-pub async fn get_config(
+pub async fn get_app_config(
     state: State<'_, AppState>,
 ) -> Result<AppConfig, String> {
-    let config = state.config.lock().unwrap();
+    let config = state.config.lock()
+        .map_err(|e| format!("Failed to lock config: {}", e))?;
     Ok(config.clone())
 }
 
@@ -228,7 +235,8 @@ pub async fn update_config(
     new_config: AppConfig,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut config = state.config.lock().unwrap();
+    let mut config = state.config.lock()
+        .map_err(|e| format!("Failed to lock config: {}", e))?;
     *config = new_config;
     Ok(())
 }
@@ -240,26 +248,25 @@ pub async fn get_chart_data(
     chart_type: String,
     state: State<'_, AppState>,
 ) -> Result<Option<ChartData>, String> {
-    let results = state.scan_results.lock().unwrap();
+    let results = state.scan_results.lock()
+        .map_err(|e| format!("Failed to lock scan results: {}", e))?;
     if let Some(scan_results) = results.get(&scan_id) {
         match chart_type.as_str() {
             "port_distribution" => {
                 let mut port_counts: HashMap<u16, usize> = HashMap::new();
-                for host in &scan_results.hosts {
-                    for port in &host.ports {
-                        if matches!(port.state, PortState::Open) {
-                            *port_counts.entry(port.port).or_insert(0) += 1;
-                        }
+                for port in &scan_results.ports {
+                    if matches!(port.state, PortState::Open) {
+                        *port_counts.entry(port.address.port()).or_insert(0) += 1;
                     }
                 }
-                
+
                 let mut labels = Vec::new();
                 let mut data = Vec::new();
                 for (port, count) in port_counts {
                     labels.push(port.to_string());
                     data.push(count as f64);
                 }
-                
+
                 Ok(Some(ChartData {
                     labels,
                     datasets: vec![crate::ChartDataset {
@@ -276,14 +283,14 @@ pub async fn get_chart_data(
                     let status = format!("{:?}", host.state);
                     *status_counts.entry(status).or_insert(0) += 1;
                 }
-                
+
                 let mut labels = Vec::new();
                 let mut data = Vec::new();
                 for (status, count) in status_counts {
                     labels.push(status);
                     data.push(count as f64);
                 }
-                
+
                 Ok(Some(ChartData {
                     labels,
                     datasets: vec![crate::ChartDataset {
@@ -307,52 +314,57 @@ pub async fn get_network_topology(
     scan_id: String,
     state: State<'_, AppState>,
 ) -> Result<Option<NetworkTopology>, String> {
-    let results = state.scan_results.lock().unwrap();
+    let results = state.scan_results.lock()
+        .map_err(|e| format!("Failed to lock scan results: {}", e))?;
     if let Some(scan_results) = results.get(&scan_id) {
         let mut nodes = Vec::new();
         let mut edges = Vec::new();
-        
+
+        // Count open ports per host from the flat ports list
+        let mut host_open_ports: HashMap<String, usize> = HashMap::new();
+        for port in &scan_results.ports {
+            if matches!(port.state, PortState::Open) {
+                *host_open_ports.entry(port.address.ip().to_string()).or_insert(0) += 1;
+            }
+        }
+
         // Create nodes for each host
         for host in &scan_results.hosts {
+            let addr_str = host.address.to_string();
             let mut properties = HashMap::new();
-            properties.insert("address".to_string(), host.address.to_string());
-            if let Some(hostname) = host.hostnames.first() {
+            properties.insert("address".to_string(), addr_str.clone());
+            if let Some(hostname) = &host.hostname {
                 properties.insert("hostname".to_string(), hostname.clone());
             }
-            properties.insert("open_ports".to_string(), 
-                host.ports.iter()
-                    .filter(|p| matches!(p.state, PortState::Open))
-                    .count().to_string());
-            
+            let open_count = host_open_ports.get(&addr_str).copied().unwrap_or(0);
+            properties.insert("open_ports".to_string(), open_count.to_string());
+
             nodes.push(crate::NetworkNode {
-                id: host.address.to_string(),
-                label: host.hostnames.first().unwrap_or(&host.address.to_string()).clone(),
+                id: addr_str.clone(),
+                label: host.hostname.as_ref().unwrap_or(&addr_str).clone(),
                 node_type: "host".to_string(),
                 status: format!("{:?}", host.state),
                 properties,
             });
         }
-        
+
         // Create edges based on network relationships
-        // This is a simplified example - in practice, you might want to
-        // analyze network topology more sophisticatedly
         for (i, host1) in scan_results.hosts.iter().enumerate() {
             for host2 in scan_results.hosts.iter().skip(i + 1) {
-                // Simple subnet-based connection logic
-                if let (Ok(addr1), Ok(addr2)) = (host1.address.to_string().parse::<std::net::IpAddr>(), host2.address.to_string().parse::<std::net::IpAddr>()) {
-                    if hosts_in_same_subnet(&addr1, &addr2) {
-                        edges.push(crate::NetworkEdge {
-                            from: host1.address.to_string(),
-                            to: host2.address.to_string(),
-                            label: Some("subnet".to_string()),
-                            edge_type: "network".to_string(),
-                            properties: HashMap::new(),
-                        });
-                    }
+                let addr1: std::net::IpAddr = host1.address.into();
+                let addr2: std::net::IpAddr = host2.address.into();
+                if hosts_in_same_subnet(&addr1, &addr2) {
+                    edges.push(crate::NetworkEdge {
+                        from: host1.address.to_string(),
+                        to: host2.address.to_string(),
+                        label: Some("subnet".to_string()),
+                        edge_type: "network".to_string(),
+                        properties: HashMap::new(),
+                    });
                 }
             }
         }
-        
+
         Ok(Some(NetworkTopology { nodes, edges }))
     } else {
         Ok(None)

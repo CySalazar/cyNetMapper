@@ -83,10 +83,10 @@ export function ResultsView() {
         if (!hasMatchingService) return false;
       }
       
-      // Port filter
+      // Port filter - exact match to avoid "80" matching 8080
       if (filters.port) {
-        const hasMatchingPort = host.ports?.some((port: PortInfo) => 
-          port.port.toString().includes(filters.port)
+        const hasMatchingPort = host.ports?.some((port: PortInfo) =>
+          port.port.toString() === filters.port
         );
         if (!hasMatchingPort) return false;
       }

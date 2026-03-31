@@ -76,15 +76,13 @@ const defaultConfig: AppConfig = {
   auto_save: true,
   max_scan_history: 100,
   default_scan_config: {
-    scan_type: 'TcpConnect',
-    timing: 'Normal',
-    discovery_method: 'Ping',
+    scan_type: 'Quick',
     max_concurrent: 100,
     timeout_ms: 5000,
     enable_service_detection: true,
-    enable_os_detection: false,
-    enable_version_detection: false,
-    output_format: ['Json'],
+    enable_os_fingerprinting: false,
+    enable_banner_grabbing: true,
+    output_format: 'json',
   },
   ui_preferences: {
     sidebar_collapsed: false,
@@ -101,15 +99,13 @@ const defaultConfig: AppConfig = {
 
 const defaultScanConfig: ScanConfig = {
   targets: [],
-  scan_type: 'TcpConnect',
-  timing: 'Normal',
-  discovery_method: 'Ping',
+  scan_type: 'Quick',
   max_concurrent: 100,
   timeout_ms: 5000,
   enable_service_detection: true,
-  enable_os_detection: false,
-  enable_version_detection: false,
-  output_format: ['Json'],
+  enable_os_fingerprinting: false,
+  enable_banner_grabbing: true,
+  output_format: 'json',
 };
 
 export const useAppStore = create<AppState>()(persist(
@@ -165,7 +161,7 @@ export const useAppStore = create<AppState>()(persist(
     },
     
     stopScan: () => {
-      set({ currentScan: null });
+      set({ currentScan: null, scanStatus: 'idle', scanProgress: 0 });
       toast('Scan stopped');
     },
     

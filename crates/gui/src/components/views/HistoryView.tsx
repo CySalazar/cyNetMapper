@@ -412,10 +412,9 @@ export function HistoryView() {
                     
                     {/* Additional scan details */}
                     <div className="mt-2 flex items-center space-x-4 text-xs text-gray-500 dark:text-gray-400">
-                      <span>Type: {scan.config.scan_type}</span>
-                      <span>Timing: {scan.config.timing}</span>
-                      {scan.config.enable_service_detection && <span>Service Detection</span>}
-                      {scan.config.enable_os_detection && <span>OS Detection</span>}
+                      <span>Type: {scan.config?.scan_type}</span>
+                      {scan.config?.enable_service_detection && <span>Service Detection</span>}
+                      {scan.config?.enable_os_fingerprinting && <span>OS Fingerprinting</span>}
                     </div>
                   </div>
                 </div>

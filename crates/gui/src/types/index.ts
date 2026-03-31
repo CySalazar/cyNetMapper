@@ -2,28 +2,23 @@
 
 export * from './events';
 
-// Scan configuration types
+// Scan configuration types - aligned with backend ScanConfig (lib.rs)
 export interface ScanConfig {
   targets: string[];
-  scan_type: ScanType;
   ports?: string;
-  timing: TimingTemplate;
-  discovery_method: DiscoveryMethod;
-  max_concurrent: number;
+  scan_type: ScanType;
   timeout_ms: number;
+  max_concurrent: number;
   enable_service_detection: boolean;
-  enable_os_detection: boolean;
-  enable_version_detection: boolean;
-  output_format: OutputFormat[];
+  enable_os_fingerprinting: boolean;
+  enable_banner_grabbing: boolean;
+  output_format: string;
+  output_path?: string;
 }
 
-export type ScanType = 'TcpConnect' | 'TcpSyn' | 'UdpScan' | 'Stealth' | 'Aggressive';
+export type ScanType = 'Quick' | 'Full' | 'Custom' | 'Stealth' | 'Aggressive';
 
-export type TimingTemplate = 'Paranoid' | 'Sneaky' | 'Polite' | 'Normal' | 'Aggressive' | 'Insane';
-
-export type DiscoveryMethod = 'Ping' | 'TcpSyn' | 'TcpAck' | 'UdpPing' | 'ArpPing' | 'None';
-
-export type OutputFormat = 'Json' | 'Xml' | 'Csv' | 'Text';
+export type OutputFormat = 'json' | 'xml' | 'csv' | 'text';
 
 // Scan results types
 export interface ScanResults {

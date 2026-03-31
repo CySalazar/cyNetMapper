@@ -104,7 +104,7 @@ fn main() {
             export_results,
             
             // Configuration commands
-            get_config,
+            get_app_config,
             update_config,
             
             // Chart and visualization commands

@@ -4,3 +4,6 @@ export { ResultsView } from './ResultsView';
 export { NetworkMapView } from './NetworkMapView';
 export { SettingsView } from './SettingsView';
 export { HistoryView } from './HistoryView';
+export { HostsView } from './HostsView';
+export { LogsView } from './LogsView';
+export { ErrorsView } from './ErrorsView';

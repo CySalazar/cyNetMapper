@@ -1,11 +1,14 @@
 import { useAppStore } from '../stores/appStore';
-import { 
+import {
   Dashboard,
   ScanView,
   ResultsView,
   NetworkMapView,
   HistoryView,
-  SettingsView
+  SettingsView,
+  HostsView,
+  LogsView,
+  ErrorsView,
 } from './views';
 
 interface MainContentProps {
@@ -25,8 +28,14 @@ export function MainContent({ className = '' }: MainContentProps) {
         return <ResultsView />;
       case 'network-map':
         return <NetworkMapView />;
+      case 'hosts':
+        return <HostsView />;
       case 'history':
         return <HistoryView />;
+      case 'logs':
+        return <LogsView />;
+      case 'errors':
+        return <ErrorsView />;
       case 'settings':
         return <SettingsView />;
       default:

@@ -140,8 +140,9 @@ export function NetworkMapView() {
       ctx.lineWidth = isSelected ? 3 : 2;
       ctx.stroke();
       
-      // Node label
-      ctx.fillStyle = '#374151';
+      // Node label - use color visible in both light and dark mode
+      const isDarkMode = document.documentElement.classList.contains('dark');
+      ctx.fillStyle = isDarkMode ? '#d1d5db' : '#374151';
       ctx.font = '12px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(node.label, node.x, node.y + radius + 15);
