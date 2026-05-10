@@ -2,8 +2,8 @@
 
 use crate::{
     banner_grabbing::{BannerGrabber, BannerOptions, BannerResult},
-    common::{ProbeError, ProbeOptions, ProbeResult, ProbeStats, ProbeCapabilities},
-    icmp::{IcmpProbe, IcmpProbeOptions, IcmpProbeResult},
+    common::{ProbeStats, ProbeCapabilities},
+    icmp::{IcmpProbe, IcmpProbeResult},
     os_fingerprinting::{OsFingerprinter, OsFingerprint, TcpFingerprint},
     service_detection::{ServiceDetector, ServiceInfo},
     tcp::{TcpProbe, TcpProbeOptions, TcpProbeResult},
@@ -13,10 +13,9 @@ use crate::{
 use cynetmapper_core::{
     config::Config,
     error::{Error, Result},
-    types::{IpAddr, Protocol, PortRange, PortState},
+    types::{IpAddr, Protocol, PortState},
 };
 
-use std::net::SocketAddr;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -631,7 +630,7 @@ impl Clone for ProbeManager {
 mod tests {
     use super::*;
     use cynetmapper_core::config::Config;
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, SocketAddr};
     use std::sync::Arc;
 
     #[test]

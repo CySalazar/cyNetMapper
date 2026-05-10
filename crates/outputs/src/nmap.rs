@@ -5,7 +5,7 @@
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH, Duration};
-use crate::{OutputError, OutputResult, ScanResults, HostState, PortState, Protocol};
+use crate::{OutputResult, ScanResults, HostState, PortState, Protocol};
 
 /// Nmap XML DTD version
 pub const NMAP_DTD_VERSION: &str = "1.05";

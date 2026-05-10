@@ -114,15 +114,16 @@ fn bench_memory_allocation(c: &mut Criterion) {
             // Simulate memory allocation patterns in FFI
             let data: Vec<u8> = (0..1024).map(|i| (i % 256) as u8).collect();
             let boxed_data = data.into_boxed_slice();
-            let ptr = Box::into_raw(boxed_data);
-            
+            let slice_ptr: *mut [u8] = Box::into_raw(boxed_data);
+            let elem_ptr: *mut u8 = slice_ptr as *mut u8;
+
             // Simulate using the data
             unsafe {
-                let _slice = std::slice::from_raw_parts(ptr, 1024);
+                let _slice = std::slice::from_raw_parts(elem_ptr, 1024);
                 black_box(_slice);
-                
-                // Clean up
-                let _boxed = Box::from_raw(ptr);
+
+                // Clean up: reconstruct the Box<[u8]> from the original fat pointer.
+                let _boxed = Box::from_raw(slice_ptr);
             }
         })
     });

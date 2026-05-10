@@ -13,6 +13,7 @@ use tracing::{debug, trace};
 #[derive(Debug, Clone)]
 pub struct TimingController {
     /// Configuration reference
+    #[allow(dead_code)]
     config: Arc<Config>,
     /// Current timing template
     template: TimingTemplate,
@@ -28,6 +29,7 @@ pub struct TimingController {
 #[derive(Debug)]
 pub struct RateLimiter {
     /// Maximum packets per second
+    #[allow(dead_code)]
     max_pps: u64,
     /// Token bucket for rate limiting
     token_bucket: Arc<tokio::sync::Mutex<TokenBucket>>,
@@ -637,7 +639,7 @@ mod tests {
     #[test]
     fn test_timing_configurations() {
         let config = Config::default();
-        let controller = TimingController::new(&config).unwrap();
+        let _controller = TimingController::new(&config).unwrap();
         
         // Test all timing templates
         let templates = [

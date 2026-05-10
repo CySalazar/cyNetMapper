@@ -250,8 +250,8 @@ impl NetworkScanner {
 
     /// Perform reverse DNS lookup (IP to hostname)
     pub async fn reverse_dns_lookup(&self, ip: IpAddr) -> Result<String> {
-        let start = Instant::now();
-        
+        let _start = Instant::now();
+
         let result = timeout(self.timeout, async {
             let std_ip: std::net::IpAddr = ip.into();
             let socket_addr = SocketAddr::new(std_ip, 0);

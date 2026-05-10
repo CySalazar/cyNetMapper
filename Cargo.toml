@@ -1,7 +1,7 @@
 [workspace]
 members = [
     "crates/core",
-    "crates/probes", 
+    "crates/probes",
     "crates/osfp",
     "crates/parsers",
     "crates/outputs",
@@ -10,8 +10,9 @@ members = [
     "crates/gui",
     "crates/gui/src-tauri",
     "crates/cyndiff",
-    "tests"
-, "crates/scanner-api"]
+    "crates/scanner-api",
+    "tests",
+]
 resolver = "2"
 
 [workspace.package]

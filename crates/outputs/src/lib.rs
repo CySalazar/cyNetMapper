@@ -279,6 +279,7 @@ pub struct OutputConfig {
 /// Main output manager
 #[derive(Debug)]
 pub struct OutputManager {
+    #[allow(dead_code)]
     config: OutputConfig,
 }
 
@@ -338,6 +339,7 @@ impl OutputManager {
     }
     
     /// Export to JSON format
+    #[allow(dead_code)]
     async fn export_json<P: AsRef<Path>>(
         &self,
         results: &ScanResults,
@@ -358,7 +360,7 @@ impl OutputManager {
     /// Export to XML format
     async fn export_xml<P: AsRef<Path>>(
         &self,
-        results: &ScanResults,
+        _results: &ScanResults,
         output_path: P,
     ) -> OutputResult<()> {
         // Implementation would use quick-xml to generate XML
@@ -384,7 +386,7 @@ impl OutputManager {
     /// Export to CSV format
     async fn export_csv<P: AsRef<Path>>(
         &self,
-        results: &ScanResults,
+        _results: &ScanResults,
         output_path: P,
     ) -> OutputResult<()> {
         // Implementation would generate CSV from results
@@ -393,11 +395,11 @@ impl OutputManager {
         tokio::fs::write(output_path, csv_data).await?;
         Ok(())
     }
-    
+
     /// Export to HTML format
     async fn export_html<P: AsRef<Path>>(
         &self,
-        results: &ScanResults,
+        _results: &ScanResults,
         output_path: P,
     ) -> OutputResult<()> {
         // Implementation would use templates to generate HTML
@@ -406,11 +408,12 @@ impl OutputManager {
         tokio::fs::write(output_path, html_data).await?;
         Ok(())
     }
-    
+
     /// Export to Nmap XML format
+    #[allow(dead_code)]
     async fn export_nmap_xml<P: AsRef<Path>>(
         &self,
-        results: &ScanResults,
+        _results: &ScanResults,
         output_path: P,
     ) -> OutputResult<()> {
         // Implementation would generate Nmap-compatible XML

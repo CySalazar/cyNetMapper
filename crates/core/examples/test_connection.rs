@@ -4,7 +4,6 @@ use cynetmapper_core::network::NetworkScanner;
 use cynetmapper_core::types::IpAddr;
 use std::net::SocketAddr;
 use std::time::Duration;
-use std::str::FromStr;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -3,7 +3,6 @@
 //! This benchmark measures the performance of OS fingerprinting algorithms.
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use cynetmapper_osfp::*;
 
 fn bench_tcp_fingerprinting(c: &mut Criterion) {
     c.bench_function("tcp_fingerprinting", |b| {

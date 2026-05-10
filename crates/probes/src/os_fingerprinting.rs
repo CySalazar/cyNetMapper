@@ -1,17 +1,14 @@
 //! OS fingerprinting implementation for cyNetMapper
 
-use crate::common::{ProbeError, ProbeOptions, ProbeResult};
 use cynetmapper_core::{
     config::Config,
-    error::{Error, Result},
-    types::{IpAddr, Protocol},
+    error::Result,
+    types::IpAddr,
 };
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::time::{Duration, Instant};
-use tracing::{debug, trace, warn};
+use tracing::{debug, trace};
 
 /// OS fingerprint result
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,6 +307,7 @@ pub struct SshFingerprint {
 #[derive(Debug)]
 pub struct OsFingerprinter {
     /// Configuration
+    #[allow(dead_code)]
     config: Config,
     
     /// Known OS signatures
@@ -489,7 +487,7 @@ impl OsFingerprinter {
         // TTL matching
         if let (Some(our_ttl), Some(sig_ttl)) = (icmp_data.ttl, signature.ttl) {
             let ttl_diff = (our_ttl as i16 - sig_ttl as i16).abs() as f32;
-            score += (1.0 - (ttl_diff / 64.0).min(1.0));
+            score += 1.0 - (ttl_diff / 64.0).min(1.0);
             total_weight += 1.0;
         }
         

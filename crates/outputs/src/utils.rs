@@ -5,8 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
-use chrono::{DateTime, Utc};
-use crate::{ScanResults, HostResult, PortResult, PortState, OutputError, OutputResult};
+use crate::{ScanResults, HostResult, PortResult, OutputResult};
 
 /// Comparison result between two scan results
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,7 +208,6 @@ fn compare_hosts(
     source: &HostResult,
     target: &HostResult,
 ) -> OutputResult<Option<HostDiff>> {
-    let mut changes: Vec<PortDiff> = Vec::new();
     let mut has_changes = false;
     
     // Check state changes

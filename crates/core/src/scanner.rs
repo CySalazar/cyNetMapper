@@ -21,6 +21,8 @@ use uuid::Uuid;
 
 /// Main scanning engine
 #[derive(Debug)]
+#[allow(dead_code)] // timing/rate-limit/evasion subsystems are constructed but
+                   // not yet wired into the active scanning path.
 pub struct Scanner {
     /// Scanner configuration
     config: Arc<Config>,
@@ -163,6 +165,8 @@ pub enum ScanEvent {
     ScanCancelled { scan_id: Uuid },
 }
 
+#[allow(dead_code)] // adaptive rate-limiting helpers are staged for a future
+                    // wire-up but are not part of the active scan path yet.
 impl Scanner {
     /// Create a new scanner with configuration
     pub fn new(config: Config) -> Result<Self> {
@@ -1105,6 +1109,7 @@ impl Scanner {
 
 /// Lightweight scanner for async tasks
 #[derive(Clone)]
+#[allow(dead_code)]
 struct ScannerTask {
     config: Arc<Config>,
     network_scanner: NetworkScanner,
@@ -1113,6 +1118,7 @@ struct ScannerTask {
     congestion_detector: Arc<RwLock<CongestionDetector>>,
 }
 
+#[allow(dead_code)]
 impl ScannerTask {
     async fn wait_for_rate_limit(&self) {
         self.token_bucket.write().await.consume().await;

@@ -3,7 +3,6 @@
 //! This benchmark measures the performance of host discovery and port scanning.
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use cynetmapper_core::*;
 
 fn bench_host_discovery(c: &mut Criterion) {
     c.bench_function("host_discovery", |b| {
