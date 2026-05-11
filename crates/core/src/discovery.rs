@@ -473,6 +473,7 @@ impl DiscoveryEngine {
     }
     
     /// Resolve hostname to IP addresses
+    #[allow(dead_code)]
     async fn resolve_hostname(&self, hostname: &str) -> Result<Vec<IpAddr>> {
         // Hostname resolution not implemented in MVP
         warn!("Hostname resolution not implemented in MVP: {}", hostname);

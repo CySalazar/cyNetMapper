@@ -208,7 +208,7 @@ impl EvasionManager {
     }
     
     /// Generate a random IP address
-    fn generate_random_ip(&mut self) -> IpAddr {
+    fn generate_random_ip(&self) -> IpAddr {
         let mut rng = rand::thread_rng();
         // Generate random IPv4 address (avoiding reserved ranges)
         loop {
@@ -216,108 +216,108 @@ impl EvasionManager {
             let b = rng.gen_range(0..=255);
             let c = rng.gen_range(0..=255);
             let d = rng.gen_range(1..=254);
-            
+
             // Avoid reserved ranges
             if a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168) {
                 continue;
             }
-            
+
             return IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d));
         }
     }
-    
+
     /// Get random timing delay
-    pub fn get_random_delay(&mut self) -> Duration {
+    pub fn get_random_delay(&self) -> Duration {
         if !self.config.randomize_timing {
             return Duration::from_micros(0);
         }
-        
+
         let mut rng = rand::thread_rng();
         let delay_micros = rng.gen_range(
             self.config.min_packet_delay..=self.config.max_packet_delay
         );
-        
+
         Duration::from_micros(delay_micros)
     }
-    
+
     /// Get random source port
-    pub fn get_random_source_port(&mut self) -> Option<u16> {
+    pub fn get_random_source_port(&self) -> Option<u16> {
         if !self.config.randomize_source_port {
             return None;
         }
-        
+
         let mut rng = rand::thread_rng();
         match self.config.source_port_range {
             Some((min, max)) => Some(rng.gen_range(min..=max)),
             None => Some(rng.gen_range(32768..=65535)), // Ephemeral port range
         }
     }
-    
+
     /// Get spoofed source IP
-    pub fn get_spoofed_source(&mut self) -> Option<IpAddr> {
+    pub fn get_spoofed_source(&self) -> Option<IpAddr> {
         if !self.config.spoof_source {
             return None;
         }
-        
+
         match &self.config.spoofed_source {
             Some(ip) => Some(*ip),
             None => Some(self.generate_random_ip()),
         }
     }
-    
+
     /// Get decoy addresses for scanning
-    pub fn get_decoy_addresses(&mut self, target: IpAddr, real_source: IpAddr) -> Vec<IpAddr> {
+    pub fn get_decoy_addresses(&self, target: IpAddr, real_source: IpAddr) -> Vec<IpAddr> {
         if !self.config.use_decoys || self.decoy_pool.is_empty() {
             return vec![real_source];
         }
-        
+
         let mut rng = rand::thread_rng();
         let mut addresses = self.decoy_pool.clone();
-        
+
         // Insert real source at random position
         let insert_pos = rng.gen_range(0..=addresses.len());
         addresses.insert(insert_pos, real_source);
-        
+
         // Shuffle the addresses
         use rand::seq::SliceRandom;
         addresses.shuffle(&mut rng);
-        
+
         debug!(
             "Generated decoy sequence for target {}: {} addresses",
             target,
             addresses.len()
         );
-        
+
         addresses
     }
-    
+
     /// Generate random payload
-    pub fn generate_random_payload(&mut self) -> Vec<u8> {
+    pub fn generate_random_payload(&self) -> Vec<u8> {
         if !self.config.randomize_payload {
             return Vec::new();
         }
-        
+
         let mut rng = rand::thread_rng();
         let size = rng.gen_range(0..=self.config.max_payload_size);
         (0..size).map(|_| rng.gen()).collect()
     }
-    
+
     /// Get random TCP sequence number
-    pub fn get_random_tcp_sequence(&mut self) -> Option<u32> {
+    pub fn get_random_tcp_sequence(&self) -> Option<u32> {
         if !self.config.randomize_tcp_seq {
             return None;
         }
-        
+
         let mut rng = rand::thread_rng();
         Some(rng.gen())
     }
-    
+
     /// Get random IP ID
-    pub fn get_random_ip_id(&mut self) -> Option<u16> {
+    pub fn get_random_ip_id(&self) -> Option<u16> {
         if !self.config.randomize_ip_id {
             return None;
         }
-        
+
         let mut rng = rand::thread_rng();
         Some(rng.gen())
     }
@@ -537,10 +537,10 @@ mod tests {
             .with_decoys(vec![IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))], 2)
             .build();
             
-        let mut manager = EvasionManager::new(config);
+        let manager = EvasionManager::new(config);
         let real_source = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1));
         let target = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
-        
+
         let decoys = manager.get_decoy_addresses(target, real_source);
         assert!(decoys.len() >= 3); // 1 configured + 2 random + 1 real
         assert!(decoys.contains(&real_source));

@@ -1,6 +1,6 @@
 //! ICMP probe implementation for cyNetMapper
 
-use crate::common::{ProbeError, ProbeOptions, ProbeResult};
+use crate::common::ProbeResult;
 use cynetmapper_core::{
     config::Config,
     error::{Error, Result},
@@ -9,7 +9,7 @@ use cynetmapper_core::{
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::net::{IpAddr as StdIpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr as StdIpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
@@ -290,17 +290,14 @@ impl IcmpProbe {
         options: Option<&IcmpProbeOptions>,
     ) -> Result<IcmpProbeResult> {
         let opts = options.unwrap_or(&self.default_options);
-        let mut result = IcmpProbeResult::new(target);
-        
+
         debug!("Starting ICMP probe for {} with {} pings", target, opts.count);
-        
-        if opts.traceroute {
-            // Perform traceroute
-            result = self.traceroute(target, opts).await?;
+
+        let result = if opts.traceroute {
+            self.traceroute(target, opts).await?
         } else {
-            // Perform regular ping
-            result = self.ping(target, opts).await?;
-        }
+            self.ping(target, opts).await?
+        };
         
         debug!("ICMP probe completed for {}: reachable={}, loss={:.1}%", 
                target, result.is_reachable(), result.packet_loss);
@@ -544,6 +541,7 @@ impl IcmpProbe {
     }
     
     /// Create ICMP packet payload
+    #[allow(dead_code)]
     fn create_payload(&self, options: &IcmpProbeOptions) -> Vec<u8> {
         if let Some(pattern) = &options.payload_pattern {
             pattern.clone()

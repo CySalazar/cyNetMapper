@@ -3,13 +3,13 @@
 use crate::common::{ProbeError, ProbeOptions, ProbeResult, ProbeStats};
 use cynetmapper_core::{
     config::Config,
-    error::{Error, Result},
+    error::Result,
     types::{IpAddr, Protocol, PortState},
 };
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream as AsyncTcpStream;
@@ -236,6 +236,7 @@ impl TcpProbeResult {
 #[derive(Debug, Clone)]
 pub struct TcpProbe {
     /// Configuration
+    #[allow(dead_code)]
     config: Config,
     
     /// Default options
@@ -269,7 +270,7 @@ impl TcpProbe {
         options: Option<TcpProbeOptions>,
     ) -> Result<TcpProbeResult> {
         let opts = options.unwrap_or_else(|| self.default_options.clone());
-        let start_time = Instant::now();
+        let _start_time = Instant::now();
         
         // Route to appropriate scan method based on scan type
         match opts.scan_type {
@@ -352,7 +353,7 @@ impl TcpProbe {
         target: SocketAddr,
         options: &TcpProbeOptions,
     ) -> Result<TcpProbeResult> {
-        let start_time = Instant::now();
+        let _start_time = Instant::now();
         
         // For now, fall back to connect scan if raw sockets not available
         // TODO: Implement raw socket SYN scan
@@ -418,7 +419,7 @@ impl TcpProbe {
     async fn raw_tcp_scan(
         &mut self,
         target: SocketAddr,
-        options: &TcpProbeOptions,
+        _options: &TcpProbeOptions,
         scan_type: TcpScanType,
     ) -> Result<TcpProbeResult> {
         let start_time = Instant::now();
@@ -586,8 +587,8 @@ impl TcpProbe {
     
     /// Check if target is valid for TCP probing
     pub fn is_valid_target(&self, target: SocketAddr) -> bool {
-        // Check port range
-        if target.port() == 0 || target.port() > 65535 {
+        // Port 0 is reserved; the upper bound is enforced by the u16 type.
+        if target.port() == 0 {
             return false;
         }
         
@@ -713,7 +714,7 @@ mod tests {
     use super::*;
     use cynetmapper_core::config::Config;
     use std::net::{Ipv4Addr, SocketAddr};
-    use tokio_test;
+    
 
     #[test]
     fn test_tcp_probe_creation() {

@@ -1,7 +1,7 @@
 //! Network utilities and abstractions for cyNetMapper
 
 use crate::error::{Error, NetworkError, Result};
-use crate::types::{IpAddr, Protocol};
+use crate::types::{IpAddr, PortState, Protocol};
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -250,8 +250,8 @@ impl NetworkScanner {
 
     /// Perform reverse DNS lookup (IP to hostname)
     pub async fn reverse_dns_lookup(&self, ip: IpAddr) -> Result<String> {
-        let start = Instant::now();
-        
+        let _start = Instant::now();
+
         let result = timeout(self.timeout, async {
             let std_ip: std::net::IpAddr = ip.into();
             let socket_addr = SocketAddr::new(std_ip, 0);
@@ -482,6 +482,137 @@ impl NetworkScanner {
             ip_bytes[3] | !mask_bytes[3],
         ];
         std::net::Ipv4Addr::from(broadcast_bytes)
+    }
+}
+
+/// Connect to `target` via TCP with optional source-port binding.
+///
+/// Returns `PortState::Open` on successful 3-way handshake, `PortState::Closed`
+/// on RST, `PortState::Filtered` on timeout / network error.  When `bind_port`
+/// is `Some`, the socket is explicitly bound to `0.0.0.0:bind_port` (or
+/// `[::]:bind_port` for IPv6) before connecting; this is how the policy-level
+/// source-port randomization is honored on the application path.
+pub async fn connect_tcp(
+    target: SocketAddr,
+    bind_port: Option<u16>,
+    connect_timeout: Duration,
+) -> PortState {
+    let connect_fut = async {
+        match bind_port {
+            None => TcpStream::connect(target).await,
+            Some(port) => {
+                let domain = if target.is_ipv4() {
+                    socket2::Domain::IPV4
+                } else {
+                    socket2::Domain::IPV6
+                };
+                let socket = socket2::Socket::new(
+                    domain,
+                    socket2::Type::STREAM,
+                    Some(socket2::Protocol::TCP),
+                )?;
+                socket.set_nonblocking(true)?;
+                let bind_addr: SocketAddr = if target.is_ipv4() {
+                    SocketAddr::new(
+                        std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                        port,
+                    )
+                } else {
+                    SocketAddr::new(
+                        std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+                        port,
+                    )
+                };
+                socket.bind(&bind_addr.into())?;
+
+                // Initiate non-blocking connect on the socket2 handle: ignoring
+                // WouldBlock / EINPROGRESS so tokio can poll readiness.
+                match socket.connect(&target.into()) {
+                    Ok(()) => {}
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.raw_os_error() == Some(libc_einprogress()) => {}
+                    Err(e) => return Err(e),
+                }
+
+                let std_stream: std::net::TcpStream = socket.into();
+                let stream = TcpStream::from_std(std_stream)?;
+                stream.writable().await?;
+                if let Some(err) = stream.take_error()? {
+                    return Err(err);
+                }
+                Ok(stream)
+            }
+        }
+    };
+
+    match timeout(connect_timeout, connect_fut).await {
+        Ok(Ok(_)) => PortState::Open,
+        Ok(Err(e)) => match e.kind() {
+            std::io::ErrorKind::ConnectionRefused => PortState::Closed,
+            _ => PortState::Filtered,
+        },
+        Err(_) => PortState::Filtered,
+    }
+}
+
+/// EINPROGRESS is the expected errno for a non-blocking connect that hasn't
+/// completed yet. Platform-specific value lives behind this helper so the
+/// TCP path doesn't need a direct `libc` dep.
+#[cfg(unix)]
+fn libc_einprogress() -> i32 {
+    libc::EINPROGRESS
+}
+#[cfg(not(unix))]
+fn libc_einprogress() -> i32 {
+    // WSAEWOULDBLOCK on Windows
+    10035
+}
+
+/// Probe a UDP port with optional source-port binding and a custom payload.
+///
+/// Open/Closed/Filtered/OpenFiltered mapping mirrors nmap's UDP heuristics:
+/// - data received → Open
+/// - ICMP port-unreachable (surfaced as `ConnectionRefused`) → Closed
+/// - timeout → OpenFiltered
+/// - other socket error → Filtered
+pub async fn probe_udp(
+    target: SocketAddr,
+    bind_port: Option<u16>,
+    payload: &[u8],
+    probe_timeout: Duration,
+) -> PortState {
+    let bind_addr: SocketAddr = if target.is_ipv4() {
+        SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+            bind_port.unwrap_or(0),
+        )
+    } else {
+        SocketAddr::new(
+            std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+            bind_port.unwrap_or(0),
+        )
+    };
+
+    let actual_payload: &[u8] = if payload.is_empty() { &[0u8] } else { payload };
+
+    let probe_fut = async {
+        let socket = UdpSocket::bind(bind_addr).await?;
+        socket.connect(target).await?;
+        socket.send(actual_payload).await?;
+
+        let mut buf = [0u8; 1024];
+        socket.recv(&mut buf).await?;
+        Ok::<(), std::io::Error>(())
+    };
+
+    match timeout(probe_timeout, probe_fut).await {
+        Ok(Ok(())) => PortState::Open,
+        Ok(Err(e)) => match e.kind() {
+            std::io::ErrorKind::ConnectionRefused => PortState::Closed,
+            _ => PortState::Filtered,
+        },
+        Err(_) => PortState::OpenFiltered,
     }
 }
 

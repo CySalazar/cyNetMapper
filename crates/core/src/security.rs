@@ -14,12 +14,14 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 pub struct SecurityContext {
     /// Configuration reference
+    #[allow(dead_code)]
     config: Arc<Config>,
     /// Maximum concurrent scans allowed
     max_concurrent: usize,
     /// Whether privilege checks are required
     require_privileges: bool,
     /// Whether audit logging is enabled
+    #[allow(dead_code)]
     audit_logging: bool,
 }
 
@@ -170,7 +172,7 @@ impl SecurityContext {
 mod tests {
     use super::*;
     use crate::config::Config;
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::Ipv4Addr;
     
     #[test]
     fn test_security_context_creation() {

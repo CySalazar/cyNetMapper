@@ -2,7 +2,6 @@
 //! 
 //! This example demonstrates basic data export in JSON and XML formats.
 
-use cynetmapper_outputs::*;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

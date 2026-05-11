@@ -2,7 +2,6 @@
 //! 
 //! This example demonstrates HTTP request and response parsing.
 
-use cynetmapper_parsers::*;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -40,7 +40,9 @@ pub mod discovery;
 pub mod error;
 pub mod evasion;
 pub mod network;
-pub mod rate_limiter;
+pub mod packet_forge;
+pub mod policy;
+pub mod raw_socket;
 pub mod results;
 pub mod scanner;
 pub mod security;
@@ -53,10 +55,11 @@ pub use discovery::{DiscoveryEngine};
 pub use error::{Error, Result};
 pub use evasion::{EvasionConfig, EvasionManager, EvasionTechnique};
 pub use network::{NetworkScanner};
+pub use policy::ScanPolicy;
 pub use results::{ScanResults, HostResult, PortResult};
 pub use scanner::Scanner;
 pub use security::{SecurityContext};
-pub use timing::{TimingController};
+pub use timing::{ProbeOutcome, TimingController};
 pub use types::{IpAddr, PortRange, Protocol, Target};
 
 /// Current version of the cyNetMapper core library

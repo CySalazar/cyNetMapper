@@ -2,13 +2,13 @@
 
 use cynetmapper_core::{
     types::{IpAddr, Protocol, PortState},
-    error::{Error, Result},
+    error::Error,
 };
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 use thiserror::Error;
 
 /// Common probe error types

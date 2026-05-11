@@ -98,25 +98,7 @@ verbose-logging = []
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
-# Optimization for release builds
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
-
-# Development profile
-[profile.dev]
-opt-level = 0
-debug = true
-overflow-checks = true
-
-# Profile for benchmarks
-[profile.bench]
-opt-level = 3
-debug = false
-lto = true
+# Profiles must live at the workspace root (see /Cargo.toml).
 
 # Examples
 [[example]]

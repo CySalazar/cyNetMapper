@@ -2,7 +2,6 @@
 //! 
 //! This example demonstrates basic TCP-based OS fingerprinting.
 
-use cynetmapper_osfp::*;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

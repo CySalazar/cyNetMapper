@@ -135,6 +135,7 @@ impl UdpProbeResult {
 #[derive(Debug, Clone)]
 pub struct UdpProbe {
     /// Configuration
+    #[allow(dead_code)]
     config: Config,
     
     /// Default options
@@ -407,8 +408,8 @@ impl UdpProbe {
     
     /// Check if target is valid for UDP probing
     pub fn is_valid_target(&self, target: SocketAddr) -> bool {
-        // Check port range
-        if target.port() == 0 || target.port() > 65535 {
+        // Port 0 is reserved; the upper bound is enforced by the u16 type.
+        if target.port() == 0 {
             return false;
         }
         
@@ -650,7 +651,7 @@ mod tests {
     use super::*;
     use cynetmapper_core::config::Config;
     use std::net::{Ipv4Addr, SocketAddr};
-    use tokio_test;
+    
 
     #[test]
     fn test_udp_probe_creation() {

@@ -20,6 +20,7 @@ futures = "0.3"
 # Networking
 tokio-util = { version = "0.7", features = ["codec"] }
 bytes = "1.0"
+pnet = { workspace = true }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }

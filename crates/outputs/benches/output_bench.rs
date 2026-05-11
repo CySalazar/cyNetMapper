@@ -3,7 +3,6 @@
 //! This benchmark measures the performance of various output formatters.
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use cynetmapper_outputs::*;
 
 fn bench_json_export(c: &mut Criterion) {
     let scan_data = vec![

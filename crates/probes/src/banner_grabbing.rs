@@ -1,9 +1,8 @@
 //! Banner grabbing implementation for cyNetMapper
 
-use crate::common::{ProbeError, ProbeOptions, ProbeResult};
 use cynetmapper_core::{
     config::Config,
-    error::{Error, Result},
+    error::Result,
     types::Protocol,
 };
 
@@ -14,7 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::timeout;
-use tracing::{debug, trace, warn};
+use tracing::{debug, trace};
 
 /// Banner grabbing result
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +158,7 @@ impl Default for BannerOptions {
 #[derive(Debug, Clone)]
 pub struct BannerGrabber {
     /// Configuration
+    #[allow(dead_code)]
     config: Config,
     
     /// Service-specific probes
@@ -518,7 +518,7 @@ impl BannerGrabber {
 
 /// Banner grabbing utilities
 pub mod utils {
-    use super::*;
+    
     
     /// Clean banner text (remove control characters)
     pub fn clean_banner(banner: &str) -> String {

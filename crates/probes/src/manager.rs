@@ -2,8 +2,8 @@
 
 use crate::{
     banner_grabbing::{BannerGrabber, BannerOptions, BannerResult},
-    common::{ProbeError, ProbeOptions, ProbeResult, ProbeStats, ProbeCapabilities},
-    icmp::{IcmpProbe, IcmpProbeOptions, IcmpProbeResult},
+    common::{ProbeStats, ProbeCapabilities},
+    icmp::{IcmpProbe, IcmpProbeResult},
     os_fingerprinting::{OsFingerprinter, OsFingerprint, TcpFingerprint},
     service_detection::{ServiceDetector, ServiceInfo},
     tcp::{TcpProbe, TcpProbeOptions, TcpProbeResult},
@@ -13,10 +13,10 @@ use crate::{
 use cynetmapper_core::{
     config::Config,
     error::{Error, Result},
-    types::{IpAddr, Protocol, PortRange, PortState},
+    policy::ScanPolicy,
+    types::{IpAddr, Protocol, PortState},
 };
 
-use std::net::SocketAddr;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -195,16 +195,45 @@ pub struct ProbeManager {
     
     /// OS fingerprinter
     os_fingerprinter: OsFingerprinter,
-    
+
+    /// Shared timing / rate-limit / evasion policy
+    policy: Arc<ScanPolicy>,
+
     /// Probe statistics
     stats: Arc<RwLock<ProbeStats>>,
 }
 
 impl ProbeManager {
-    /// Create a new probe manager
+    /// Create a new probe manager.
+    ///
+    /// Internally builds a [`ScanPolicy`] from `config`.  Callers that already
+    /// have a shared policy should use [`Self::with_policy`] instead so the
+    /// rate-limit / evasion state is consistent across CLI/GUI/Scanner.
     pub fn new(config: Arc<Config>) -> Result<Self> {
+        let policy = ScanPolicy::from_config(&config)?;
+        Self::with_policy(config, policy)
+    }
+
+    /// Create probe manager with custom manager configuration (legacy entry
+    /// point; builds its own policy).
+    pub fn with_config(config: Arc<Config>, manager_config: ProbeManagerConfig) -> Result<Self> {
+        let policy = ScanPolicy::from_config(&config)?;
+        Self::with_config_and_policy(config, manager_config, policy)
+    }
+
+    /// Create probe manager with a shared [`ScanPolicy`].
+    pub fn with_policy(config: Arc<Config>, policy: Arc<ScanPolicy>) -> Result<Self> {
         let manager_config = ProbeManagerConfig::default();
-        
+        Self::with_config_and_policy(config, manager_config, policy)
+    }
+
+    /// Create probe manager with both a custom [`ProbeManagerConfig`] and a
+    /// shared [`ScanPolicy`].
+    pub fn with_config_and_policy(
+        config: Arc<Config>,
+        manager_config: ProbeManagerConfig,
+        policy: Arc<ScanPolicy>,
+    ) -> Result<Self> {
         Ok(Self {
             tcp_probe: TcpProbe::new(&config)?,
             udp_probe: UdpProbe::new(&config)?,
@@ -214,30 +243,28 @@ impl ProbeManager {
             os_fingerprinter: OsFingerprinter::new(&config),
             config,
             manager_config,
+            policy,
             stats: Arc::new(RwLock::new(ProbeStats::new())),
         })
     }
-    
-    /// Create probe manager with custom configuration
-    pub fn with_config(config: Arc<Config>, manager_config: ProbeManagerConfig) -> Result<Self> {
-        Ok(Self {
-            tcp_probe: TcpProbe::new(&config)?,
-            udp_probe: UdpProbe::new(&config)?,
-            icmp_probe: IcmpProbe::new(config.clone()),
-            banner_grabber: BannerGrabber::new(&config),
-            service_detector: ServiceDetector::new(&config)?,
-            os_fingerprinter: OsFingerprinter::new(&config),
-            config,
-            manager_config,
-            stats: Arc::new(RwLock::new(ProbeStats::new())),
-        })
+
+    /// Borrow the shared scan policy used by this manager.
+    pub fn policy(&self) -> Arc<ScanPolicy> {
+        Arc::clone(&self.policy)
     }
     
     /// Perform comprehensive host discovery
     pub async fn discover_host(&mut self, target: IpAddr) -> Result<ComprehensiveProbeResult> {
+        // Policy gating: concurrency slot + rate-limit. No evasion delay for
+        // host discovery — its fanout is high and the random sleep would tank
+        // throughput on /24-style sweeps.
+        let policy = Arc::clone(&self.policy);
+        let _slot = policy.acquire_probe_slot().await?;
+        policy.wait_for_rate().await?;
+
         let start_time = Instant::now();
         let mut result = ComprehensiveProbeResult::new(target, 0, Protocol::Icmp);
-        
+
         info!("Starting host discovery for {}", target);
         
         // ICMP ping first (fastest)
@@ -275,7 +302,7 @@ impl ProbeManager {
         }
         
         result.total_time = start_time.elapsed();
-        
+
         // Update statistics
         {
             let mut stats = self.stats.write().await;
@@ -286,13 +313,24 @@ impl ProbeManager {
                 stats.probes_failed += 1;
             }
         }
-        
-        info!("Host discovery completed for {}: reachable={}, time={:.2}ms", 
-              target, result.is_reachable(), result.total_time.as_secs_f64() * 1000.0);
-        
+
+        // Feed the timing/rate-limit subsystem so its adaptive logic reacts.
+        if result.is_reachable() {
+            policy.record_success(result.total_time).await;
+        } else {
+            policy.record_timeout(result.total_time).await;
+        }
+
+        info!(
+            "Host discovery completed for {}: reachable={}, time={:.2}ms",
+            target,
+            result.is_reachable(),
+            result.total_time.as_secs_f64() * 1000.0
+        );
+
         Ok(result)
     }
-    
+
     /// Perform comprehensive port scan
     pub async fn scan_port(
         &mut self,
@@ -300,11 +338,19 @@ impl ProbeManager {
         port: u16,
         protocol: Protocol,
     ) -> Result<ComprehensiveProbeResult> {
+        // Clone the policy Arc once so the probe slot doesn't hold a borrow
+        // of `self.policy` while we later need `&mut self` for the inner
+        // protocol-specific scan calls.
+        let policy = Arc::clone(&self.policy);
+        let _slot = policy.acquire_probe_slot().await?;
+        policy.wait_for_rate().await?;
+        policy.pre_probe_delay().await;
+
         let start_time = Instant::now();
         let mut result = ComprehensiveProbeResult::new(target, port, protocol);
-        
+
         debug!("Starting comprehensive scan for {}:{}/{:?}", target, port, protocol);
-        
+
         // Perform protocol-specific probe
         match protocol {
             Protocol::Tcp if self.manager_config.enable_tcp => {
@@ -318,14 +364,14 @@ impl ProbeManager {
                 result.state = PortState::Filtered;
             }
         }
-        
+
         // If port is open, perform additional analysis
         if result.state == PortState::Open {
             result = self.perform_additional_analysis(result).await?;
         }
-        
+
         result.total_time = start_time.elapsed();
-        
+
         // Update statistics
         {
             let mut stats = self.stats.write().await;
@@ -336,42 +382,57 @@ impl ProbeManager {
                 PortState::Filtered => stats.filtered_ports += 1,
                 _ => {}
             }
-            
+
             if result.is_reachable() {
                 stats.probes_successful += 1;
             } else {
                 stats.probes_failed += 1;
             }
         }
-        
-        debug!("Comprehensive scan completed for {}:{}/{:?}: state={:?}, time={:.2}ms", 
-               target, port, protocol, result.state, result.total_time.as_secs_f64() * 1000.0);
-        
+
+        // Feed adaptive subsystems.
+        match result.state {
+            PortState::Open | PortState::Closed => {
+                policy.record_success(result.total_time).await;
+            }
+            PortState::Filtered | PortState::OpenFiltered => {
+                policy.record_timeout(result.total_time).await;
+            }
+            _ => policy.record_error().await,
+        }
+
+        debug!(
+            "Comprehensive scan completed for {}:{}/{:?}: state={:?}, time={:.2}ms",
+            target,
+            port,
+            protocol,
+            result.state,
+            result.total_time.as_secs_f64() * 1000.0
+        );
+
         Ok(result)
     }
-    
-    /// Scan multiple ports concurrently
+
+    /// Scan multiple ports concurrently.
+    ///
+    /// Concurrency / pacing / evasion delay are all handled by the policy
+    /// inside `scan_port`; this function only fans the tasks out.
     pub async fn scan_ports(
         &mut self,
         target: IpAddr,
         ports: &[u16],
         protocol: Protocol,
     ) -> Result<Vec<ComprehensiveProbeResult>> {
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(self.manager_config.max_concurrent_probes));
         let mut tasks = Vec::new();
-        
+
         for &port in ports {
             let mut manager = self.clone();
-            let semaphore = semaphore.clone();
-            
             let task = tokio::spawn(async move {
-                let _permit = semaphore.acquire().await.unwrap();
                 manager.scan_port(target, port, protocol).await
             });
-            
             tasks.push(task);
         }
-        
+
         let mut results = Vec::new();
         for task in tasks {
             match task.await {
@@ -384,7 +445,7 @@ impl ProbeManager {
                 }
             }
         }
-        
+
         Ok(results)
     }
     
@@ -416,8 +477,45 @@ impl ProbeManager {
         Ok(fingerprint)
     }
     
-    /// Scan TCP port with comprehensive analysis
+    /// Scan TCP port with comprehensive analysis.
+    ///
+    /// Dispatches to the raw-socket path when the policy requests privileged
+    /// evasion (decoy / fragmentation / source-IP spoofing / bad checksum)
+    /// AND the process actually has raw-socket capabilities. Otherwise falls
+    /// back to the standard `TcpProbe` connect-based path.
     async fn scan_tcp_port(
+        &mut self,
+        mut result: ComprehensiveProbeResult,
+        target: IpAddr,
+        port: u16,
+    ) -> Result<ComprehensiveProbeResult> {
+        let use_raw = self.policy.is_privileged() && self.policy.wants_privileged_evasion();
+
+        if use_raw {
+            let real_source = match target {
+                IpAddr::V4(t) => IpAddr::V4(crate::raw_tcp::guess_local_source_ipv4(t)),
+                IpAddr::V6(_) => target,
+            };
+            let probe_timeout = self.manager_config.default_timeout;
+            let policy_arc = Arc::clone(&self.policy);
+            match crate::raw_tcp::probe_port_raw(target, port, real_source, probe_timeout, policy_arc).await {
+                Ok(state) => {
+                    result.state = state;
+                }
+                Err(e) => {
+                    warn!("raw TCP probe failed for {}:{}: {}; falling back to connect", target, port, e);
+                    // fall through to connect-based path below
+                    return self.scan_tcp_port_connect(result, target, port).await;
+                }
+            }
+            return Ok(result);
+        }
+
+        self.scan_tcp_port_connect(result, target, port).await
+    }
+
+    /// Standard application-layer TCP probe (connect-based, no raw sockets).
+    async fn scan_tcp_port_connect(
         &mut self,
         mut result: ComprehensiveProbeResult,
         target: IpAddr,
@@ -428,8 +526,12 @@ impl ProbeManager {
             grab_banner: self.manager_config.enable_banner_grabbing,
             ..Default::default()
         };
-        
-        match self.tcp_probe.probe_port(std::net::SocketAddr::new(target.into(), port), Some(tcp_options)).await {
+
+        match self
+            .tcp_probe
+            .probe_port(std::net::SocketAddr::new(target.into(), port), Some(tcp_options))
+            .await
+        {
             Ok(tcp_result) => {
                 result.state = tcp_result.base.state;
                 result.tcp_result = Some(tcp_result);
@@ -439,7 +541,7 @@ impl ProbeManager {
                 result.state = PortState::Filtered;
             }
         }
-        
+
         Ok(result)
     }
     
@@ -622,6 +724,7 @@ impl Clone for ProbeManager {
             banner_grabber: self.banner_grabber.clone(),
             service_detector: self.service_detector.clone(),
             os_fingerprinter: OsFingerprinter::new(&self.config),
+            policy: Arc::clone(&self.policy),
             stats: self.stats.clone(),
         }
     }
@@ -631,7 +734,7 @@ impl Clone for ProbeManager {
 mod tests {
     use super::*;
     use cynetmapper_core::config::Config;
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, SocketAddr};
     use std::sync::Arc;
 
     #[test]

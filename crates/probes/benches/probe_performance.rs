@@ -3,7 +3,6 @@
 //! This benchmark measures the performance of various network probes.
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use cynetmapper_probes::*;
 
 fn bench_tcp_probe(c: &mut Criterion) {
     c.bench_function("tcp_probe", |b| {

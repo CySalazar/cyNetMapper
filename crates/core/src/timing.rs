@@ -1,4 +1,15 @@
 //! Timing and rate limiting for cyNetMapper scans
+//!
+//! This module owns every timing/pacing primitive used by the scanner:
+//!
+//! - [`TimingController`] is the top-level facade.  It bundles a fixed-rate
+//!   [`RateLimiter`] (token bucket), a concurrency [`Semaphore`], adaptive
+//!   RTT/congestion-window state, and the new adaptive limiter stack
+//!   ([`AdaptiveRateLimiter`] + [`TokenBucketLimiter`] + [`CongestionDetector`])
+//!   exposed via [`adaptive`].
+//! - [`adaptive`] hosts the previous `rate_limiter.rs` types that used to live
+//!   in their own module; they were folded in here so callers don't have to
+//!   pick between two parallel rate-limit stacks.
 
 use crate::config::{Config, TimingTemplate};
 use crate::error::{Error, Result};
@@ -9,25 +20,55 @@ use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 use tracing::{debug, trace};
 
+pub use adaptive::{AdaptiveRateLimiter, CongestionDetector, TokenBucketLimiter};
+
 /// Timing controller for scan operations
 #[derive(Debug, Clone)]
 pub struct TimingController {
     /// Configuration reference
+    #[allow(dead_code)]
     config: Arc<Config>,
     /// Current timing template
     template: TimingTemplate,
-    /// Rate limiter
+    /// Rate limiter (simple fixed-rate token bucket)
     rate_limiter: Arc<RateLimiter>,
     /// Concurrency limiter
     concurrency_limiter: Arc<Semaphore>,
-    /// Adaptive timing state
+    /// Adaptive timing state (RTT estimate, congestion window)
     adaptive_state: Arc<tokio::sync::Mutex<AdaptiveTimingState>>,
+    /// Adaptive rate-limit / congestion-detection stack
+    adaptive_stack: Arc<tokio::sync::Mutex<AdaptiveLimiterStack>>,
+}
+
+/// Bundle of the adaptive limiter / congestion-detector triplet used by the
+/// scan hot-path.
+#[derive(Debug)]
+pub(crate) struct AdaptiveLimiterStack {
+    pub(crate) adaptive: AdaptiveRateLimiter,
+    pub(crate) bucket: TokenBucketLimiter,
+    pub(crate) congestion: CongestionDetector,
+}
+
+impl AdaptiveLimiterStack {
+    fn from_config(config: &Config) -> Self {
+        let initial_pps = config.timing.rate_limit.unwrap_or(1000.0);
+        let max_pps = config.timing.advanced.max_parallelism.max(1) as f64;
+        let min_pps = config.timing.advanced.min_parallelism.max(1) as f64;
+        let bucket_capacity = config.timing.advanced.max_parallelism.min(1000).max(1);
+
+        Self {
+            adaptive: AdaptiveRateLimiter::new(initial_pps, min_pps, max_pps),
+            bucket: TokenBucketLimiter::new(bucket_capacity, initial_pps),
+            congestion: CongestionDetector::new(),
+        }
+    }
 }
 
 /// Rate limiter for controlling scan speed
 #[derive(Debug)]
 pub struct RateLimiter {
     /// Maximum packets per second
+    #[allow(dead_code)]
     max_pps: u64,
     /// Token bucket for rate limiting
     token_bucket: Arc<tokio::sync::Mutex<TokenBucket>>,
@@ -113,6 +154,23 @@ pub struct TimingStats {
     pub duration: Duration,
 }
 
+/// Outcome of a single probe, fed back into the adaptive subsystems.
+#[derive(Debug, Clone, Copy)]
+pub enum ProbeOutcome {
+    /// Probe completed and we got a usable response (open/closed for TCP, etc).
+    Success {
+        /// Measured round-trip time.
+        rtt: Duration,
+    },
+    /// Probe timed out.
+    Timeout {
+        /// Timeout that was used.
+        attempted: Duration,
+    },
+    /// Probe failed for a non-timeout reason (network error, refused, ...).
+    Error,
+}
+
 /// Timing event for adaptive adjustments
 #[derive(Debug, Clone)]
 pub enum TimingEvent {
@@ -142,24 +200,74 @@ impl TimingController {
     pub fn new(config: &Config) -> Result<Self> {
         let timing_config = &config.timing;
         let template = timing_config.timing_template;
-        
+
         // Use rate_limit or default to 1000 pps
         let max_rate = timing_config.rate_limit.unwrap_or(1000.0) as u64;
         let rate_limiter = Arc::new(RateLimiter::new(max_rate));
-        
+
         // Use max_concurrency from scan config or default to 100
-        let max_concurrency = config.scan.max_concurrency;
+        let max_concurrency = config.scan.max_concurrency.max(1);
         let concurrency_limiter = Arc::new(Semaphore::new(max_concurrency));
-        
+
         let adaptive_state = Arc::new(tokio::sync::Mutex::new(AdaptiveTimingState::new()));
-        
+        let adaptive_stack = Arc::new(tokio::sync::Mutex::new(
+            AdaptiveLimiterStack::from_config(config),
+        ));
+
         Ok(Self {
             config: Arc::new(config.clone()),
             template,
             rate_limiter,
             concurrency_limiter,
             adaptive_state,
+            adaptive_stack,
         })
+    }
+
+    /// Wait until the scanner is allowed to send the next probe.
+    ///
+    /// Combines the fixed-rate token bucket, the adaptive PPS pacer, and the
+    /// dynamic burst-control bucket. Returns immediately if no congestion is
+    /// detected and the rate budget is available.
+    pub async fn wait_for_next_probe(&self) -> Result<()> {
+        // 1. fixed-rate token bucket (configured rate_limit)
+        self.rate_limiter.acquire().await?;
+
+        // 2. adaptive PPS pacing + burst bucket
+        let mut stack = self.adaptive_stack.lock().await;
+        stack.bucket.consume().await;
+        stack.adaptive.wait_for_next().await;
+        Ok(())
+    }
+
+    /// Record the outcome of a probe so the adaptive subsystems can react.
+    pub async fn record_outcome(&self, outcome: ProbeOutcome) {
+        // Update the legacy adaptive state (RTT estimator + congestion window)
+        let event = match outcome {
+            ProbeOutcome::Success { rtt } => TimingEvent::Success { rtt },
+            ProbeOutcome::Timeout { attempted } => TimingEvent::Timeout { timeout: attempted },
+            ProbeOutcome::Error => TimingEvent::Error {
+                error_type: "probe".to_string(),
+            },
+        };
+        self.record_event(event).await;
+
+        // Update the adaptive stack (PPS pacer + congestion detector)
+        let mut stack = self.adaptive_stack.lock().await;
+        match outcome {
+            ProbeOutcome::Success { rtt } => {
+                stack.adaptive.record_response(rtt);
+                stack.congestion.record_rtt(rtt);
+            }
+            ProbeOutcome::Timeout { .. } | ProbeOutcome::Error => {
+                stack.adaptive.record_timeout();
+            }
+        }
+    }
+
+    /// Whether the congestion detector currently considers the link congested.
+    pub async fn is_congested(&self) -> bool {
+        self.adaptive_stack.lock().await.congestion.is_congested()
     }
     
     /// Get timing configuration for scan phase
@@ -494,6 +602,300 @@ impl AdaptiveTimingState {
     }
 }
 
+/// Adaptive rate-limiting / congestion detection primitives.
+///
+/// These types were originally in `rate_limiter.rs`; they live here so the
+/// scanner has a single entry point for timing/pacing.
+pub mod adaptive {
+    use std::collections::VecDeque;
+    use std::time::{Duration, Instant};
+    use tokio::time::sleep;
+
+    /// Adaptive rate limiter that adjusts based on network conditions.
+    #[derive(Debug, Clone)]
+    pub struct AdaptiveRateLimiter {
+        max_pps: f64,
+        current_pps: f64,
+        min_pps: f64,
+        adjustment_factor: f64,
+        response_times: VecDeque<Duration>,
+        max_window_size: usize,
+        last_send: Option<Instant>,
+        congestion_threshold: Duration,
+        recovery_factor: f64,
+    }
+
+    impl AdaptiveRateLimiter {
+        pub fn new(initial_pps: f64, min_pps: f64, max_pps: f64) -> Self {
+            Self {
+                max_pps,
+                current_pps: initial_pps,
+                min_pps,
+                adjustment_factor: 0.8,
+                response_times: VecDeque::new(),
+                max_window_size: 100,
+                last_send: None,
+                congestion_threshold: Duration::from_millis(1000),
+                recovery_factor: 1.1,
+            }
+        }
+
+        /// Wait for the appropriate delay before sending the next packet.
+        pub async fn wait_for_next(&mut self) {
+            let now = Instant::now();
+            if let Some(last) = self.last_send {
+                let elapsed = now.duration_since(last);
+                let required_interval = Duration::from_secs_f64(1.0 / self.current_pps.max(0.01));
+                if elapsed < required_interval {
+                    sleep(required_interval - elapsed).await;
+                }
+            }
+            self.last_send = Some(Instant::now());
+        }
+
+        /// Record a response time and adjust rate accordingly.
+        pub fn record_response(&mut self, response_time: Duration) {
+            self.response_times.push_back(response_time);
+            if self.response_times.len() > self.max_window_size {
+                self.response_times.pop_front();
+            }
+            self.adjust_rate();
+        }
+
+        /// Record a timeout or error and reduce rate.
+        pub fn record_timeout(&mut self) {
+            self.record_response(self.congestion_threshold * 2);
+        }
+
+        fn adjust_rate(&mut self) {
+            if self.response_times.len() < 10 {
+                return;
+            }
+            let avg = self.average_response_time();
+            if avg > self.congestion_threshold {
+                self.current_pps = (self.current_pps * self.adjustment_factor).max(self.min_pps);
+            } else if avg < self.congestion_threshold / 2 {
+                self.current_pps = (self.current_pps * self.recovery_factor).min(self.max_pps);
+            }
+        }
+
+        fn average_response_time(&self) -> Duration {
+            if self.response_times.is_empty() {
+                return Duration::from_millis(0);
+            }
+            let total: Duration = self.response_times.iter().sum();
+            total / self.response_times.len() as u32
+        }
+
+        pub fn current_rate(&self) -> f64 {
+            self.current_pps
+        }
+
+        pub fn set_max_rate(&mut self, max_pps: f64) {
+            self.max_pps = max_pps;
+            self.current_pps = self.current_pps.min(max_pps);
+        }
+
+        pub fn reset(&mut self) {
+            self.response_times.clear();
+            self.last_send = None;
+            self.current_pps = self.max_pps;
+        }
+    }
+
+    /// Token bucket rate limiter (burst control).
+    #[derive(Debug, Clone)]
+    pub struct TokenBucketLimiter {
+        capacity: u32,
+        tokens: u32,
+        refill_rate: f64,
+        last_refill: Instant,
+    }
+
+    impl TokenBucketLimiter {
+        pub fn new(capacity: u32, refill_rate: f64) -> Self {
+            Self {
+                capacity,
+                tokens: capacity,
+                refill_rate,
+                last_refill: Instant::now(),
+            }
+        }
+
+        pub fn try_consume(&mut self) -> bool {
+            self.refill();
+            if self.tokens > 0 {
+                self.tokens -= 1;
+                true
+            } else {
+                false
+            }
+        }
+
+        pub async fn consume(&mut self) {
+            while !self.try_consume() {
+                let wait = Duration::from_secs_f64(1.0 / self.refill_rate.max(0.01));
+                sleep(wait).await;
+            }
+        }
+
+        fn refill(&mut self) {
+            let now = Instant::now();
+            let elapsed = now.duration_since(self.last_refill);
+            let to_add = (elapsed.as_secs_f64() * self.refill_rate) as u32;
+            if to_add > 0 {
+                self.tokens = (self.tokens + to_add).min(self.capacity);
+                self.last_refill = now;
+            }
+        }
+
+        pub fn available_tokens(&mut self) -> u32 {
+            self.refill();
+            self.tokens
+        }
+    }
+
+    /// Network congestion detector.
+    #[derive(Debug, Clone)]
+    pub struct CongestionDetector {
+        loss_rates: VecDeque<f64>,
+        rtt_measurements: VecDeque<Duration>,
+        window_size: usize,
+        loss_threshold: f64,
+        rtt_increase_threshold: f64,
+    }
+
+    impl Default for CongestionDetector {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl CongestionDetector {
+        pub fn new() -> Self {
+            Self {
+                loss_rates: VecDeque::new(),
+                rtt_measurements: VecDeque::new(),
+                window_size: 50,
+                loss_threshold: 0.05,
+                rtt_increase_threshold: 2.0,
+            }
+        }
+
+        pub fn record_loss_rate(&mut self, loss_rate: f64) {
+            self.loss_rates.push_back(loss_rate);
+            if self.loss_rates.len() > self.window_size {
+                self.loss_rates.pop_front();
+            }
+        }
+
+        pub fn record_rtt(&mut self, rtt: Duration) {
+            self.rtt_measurements.push_back(rtt);
+            if self.rtt_measurements.len() > self.window_size {
+                self.rtt_measurements.pop_front();
+            }
+        }
+
+        pub fn is_congested(&self) -> bool {
+            self.is_loss_congested() || self.is_rtt_congested()
+        }
+
+        fn is_loss_congested(&self) -> bool {
+            if self.loss_rates.len() < 10 {
+                return false;
+            }
+            let avg: f64 = self.loss_rates.iter().sum::<f64>() / self.loss_rates.len() as f64;
+            avg > self.loss_threshold
+        }
+
+        fn is_rtt_congested(&self) -> bool {
+            if self.rtt_measurements.len() < 20 {
+                return false;
+            }
+            let recent = self.recent_rtt_average();
+            let baseline = self.baseline_rtt_average();
+            if baseline.is_zero() {
+                return false;
+            }
+            (recent.as_secs_f64() / baseline.as_secs_f64()) > self.rtt_increase_threshold
+        }
+
+        fn recent_rtt_average(&self) -> Duration {
+            let count = self.rtt_measurements.len().min(10);
+            if count == 0 {
+                return Duration::from_millis(0);
+            }
+            let sum: Duration = self.rtt_measurements.iter().rev().take(count).sum();
+            sum / count as u32
+        }
+
+        fn baseline_rtt_average(&self) -> Duration {
+            let total = self.rtt_measurements.len();
+            if total < 20 {
+                return Duration::from_millis(0);
+            }
+            let count = (total - 10).min(10);
+            let sum: Duration = self
+                .rtt_measurements
+                .iter()
+                .skip(total - 20)
+                .take(count)
+                .sum();
+            sum / count as u32
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use tokio::time::{sleep, Duration};
+
+        #[tokio::test]
+        async fn test_adaptive_rate_limiter() {
+            let mut limiter = AdaptiveRateLimiter::new(10.0, 1.0, 100.0);
+            limiter.wait_for_next().await;
+            assert_eq!(limiter.current_rate(), 10.0);
+
+            for _ in 0..15 {
+                limiter.record_response(Duration::from_millis(50));
+            }
+            assert!(limiter.current_rate() > 10.0);
+
+            for _ in 0..15 {
+                limiter.record_response(Duration::from_millis(2000));
+            }
+            assert!(limiter.current_rate() < 10.0);
+        }
+
+        #[tokio::test]
+        async fn test_token_bucket_limiter() {
+            let mut limiter = TokenBucketLimiter::new(5, 2.0);
+            for _ in 0..5 {
+                assert!(limiter.try_consume());
+            }
+            assert!(!limiter.try_consume());
+
+            sleep(Duration::from_millis(600)).await;
+            assert!(limiter.try_consume());
+        }
+
+        #[test]
+        fn test_congestion_detector() {
+            let mut detector = CongestionDetector::new();
+            for _ in 0..15 {
+                detector.record_loss_rate(0.01);
+                detector.record_rtt(Duration::from_millis(100));
+            }
+            assert!(!detector.is_congested());
+
+            for _ in 0..10 {
+                detector.record_loss_rate(0.1);
+            }
+            assert!(detector.is_congested());
+        }
+    }
+}
+
 /// Scan phases for timing configuration
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanPhase {
@@ -637,7 +1039,7 @@ mod tests {
     #[test]
     fn test_timing_configurations() {
         let config = Config::default();
-        let controller = TimingController::new(&config).unwrap();
+        let _controller = TimingController::new(&config).unwrap();
         
         // Test all timing templates
         let templates = [

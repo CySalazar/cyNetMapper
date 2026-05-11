@@ -1,16 +1,14 @@
 //! Service detection implementation for cyNetMapper
 
-use crate::common::{ProbeError, ProbeOptions, ProbeResult};
 use cynetmapper_core::{
     config::Config,
-    error::{Error, Result},
-    types::{IpAddr, Protocol, PortState},
+    error::Result,
+    types::{Protocol, PortState},
 };
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Duration;
 use tracing::{debug, trace, warn};
 use regex::Regex;
 
@@ -126,6 +124,7 @@ struct ServiceSignature {
 #[derive(Debug, Clone)]
 pub struct ServiceDetector {
     /// Configuration
+    #[allow(dead_code)]
     config: Config,
     
     /// Service signatures
@@ -686,10 +685,10 @@ pub mod utils {
     
     /// Check if response looks like TLS/SSL
     pub fn is_tls_response(response: &[u8]) -> bool {
-        response.len() >= 3 && 
-        response[0] == 0x16 && 
-        response[1] == 0x03 && 
-        (response[2] >= 0x00 && response[2] <= 0x04)
+        response.len() >= 3
+            && response[0] == 0x16
+            && response[1] == 0x03
+            && response[2] <= 0x04
     }
     
     /// Extract version from banner

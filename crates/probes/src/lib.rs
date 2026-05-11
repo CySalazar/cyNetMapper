@@ -14,6 +14,7 @@ pub mod common;
 pub mod icmp;
 pub mod manager;
 pub mod os_fingerprinting;
+pub mod raw_tcp;
 pub mod service_detection;
 pub mod tcp;
 pub mod udp;

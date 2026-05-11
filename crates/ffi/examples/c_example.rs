@@ -2,7 +2,6 @@
 //! 
 //! This example demonstrates how to use the C API bindings for basic network scanning.
 
-use cynetmapper_ffi::*;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 

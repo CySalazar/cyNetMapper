@@ -623,7 +623,7 @@ mod tests {
     #[test]
     fn test_scan_results_creation() {
         let metadata = ScanMetadata::default();
-        let mut results = ScanResults::new(metadata);
+        let results = ScanResults::new(metadata);
         
         assert_eq!(results.hosts.len(), 0);
         assert_eq!(results.ports.len(), 0);

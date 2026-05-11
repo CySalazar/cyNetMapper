@@ -60,6 +60,16 @@ pub struct ScanConfig {
     pub randomize_targets: bool,
     /// Randomize port order
     pub randomize_ports: bool,
+    /// Use raw sockets for privileged evasion (decoy / fragmentation /
+    /// source-IP spoofing / bad checksum).
+    ///
+    /// - `None` (default): auto-detect, fall back silently if privileges are
+    ///   missing.
+    /// - `Some(true)`: hard-fail at policy construction if the process does
+    ///   not have raw-socket capability. Used by `--privileged`.
+    /// - `Some(false)`: never use raw sockets, even if available.
+    #[serde(default)]
+    pub use_raw_sockets: Option<bool>,
 }
 
 /// Timing configuration for scans
@@ -326,6 +336,7 @@ impl Default for ScanConfig {
             ipv6: false,
             randomize_targets: false,
             randomize_ports: false,
+            use_raw_sockets: None,
         }
     }
 }

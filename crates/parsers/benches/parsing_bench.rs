@@ -3,7 +3,6 @@
 //! This benchmark measures the performance of various protocol parsers.
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use cynetmapper_parsers::*;
 
 fn bench_http_parsing(c: &mut Criterion) {
     let http_data = b"GET /index.html HTTP/1.1\r\nHost: example.com\r\nUser-Agent: cyNetMapper/1.0\r\nAccept: text/html\r\n\r\n";
