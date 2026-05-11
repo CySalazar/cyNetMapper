@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::config::{Config, ScanProfile};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::evasion::{EvasionConfig, EvasionManager};
 use crate::timing::{ProbeOutcome, TimingController};
 use crate::types::IpAddr;
@@ -75,7 +75,31 @@ impl ScanPolicy {
         };
         let evasion = EvasionManager::new(evasion_config);
 
-        let privileged = detect_privileges().is_privileged();
+        let detected = detect_privileges().is_privileged();
+        let privileged = match config.scan.use_raw_sockets {
+            // Explicit opt-in but no capability: hard fail so stealth scans
+            // are reproducible.
+            Some(true) if !detected => {
+                return Err(Error::Internal {
+                    message: "raw sockets requested (--privileged) but the \
+                              process lacks CAP_NET_RAW / root. Re-run with \
+                              `sudo` or `setcap cap_net_raw+ep`."
+                        .into(),
+                });
+            }
+            Some(true) => true,
+            Some(false) => false,
+            None => detected, // auto-detect with silent fallback
+        };
+
+        if !privileged && Self::evasion_wants_raw(&evasion) {
+            tracing::warn!(
+                "evasion profile requests privileged techniques (decoy / \
+                 fragmentation / source-IP spoofing / bad checksum) but the \
+                 process is not privileged; falling back to application-layer \
+                 evasion only"
+            );
+        }
 
         Ok(Arc::new(Self {
             timing,
@@ -83,6 +107,11 @@ impl ScanPolicy {
             profile: config.scan.profile,
             privileged,
         }))
+    }
+
+    fn evasion_wants_raw(evasion: &EvasionManager) -> bool {
+        let cfg = evasion.get_config();
+        cfg.use_decoys || cfg.fragment_packets || cfg.spoof_source || cfg.bad_checksum
     }
 
     /// Acquire a concurrency slot.  Held for the lifetime of a single probe.

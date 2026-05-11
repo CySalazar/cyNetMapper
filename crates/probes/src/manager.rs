@@ -477,8 +477,45 @@ impl ProbeManager {
         Ok(fingerprint)
     }
     
-    /// Scan TCP port with comprehensive analysis
+    /// Scan TCP port with comprehensive analysis.
+    ///
+    /// Dispatches to the raw-socket path when the policy requests privileged
+    /// evasion (decoy / fragmentation / source-IP spoofing / bad checksum)
+    /// AND the process actually has raw-socket capabilities. Otherwise falls
+    /// back to the standard `TcpProbe` connect-based path.
     async fn scan_tcp_port(
+        &mut self,
+        mut result: ComprehensiveProbeResult,
+        target: IpAddr,
+        port: u16,
+    ) -> Result<ComprehensiveProbeResult> {
+        let use_raw = self.policy.is_privileged() && self.policy.wants_privileged_evasion();
+
+        if use_raw {
+            let real_source = match target {
+                IpAddr::V4(t) => IpAddr::V4(crate::raw_tcp::guess_local_source_ipv4(t)),
+                IpAddr::V6(_) => target,
+            };
+            let probe_timeout = self.manager_config.default_timeout;
+            let policy_arc = Arc::clone(&self.policy);
+            match crate::raw_tcp::probe_port_raw(target, port, real_source, probe_timeout, policy_arc).await {
+                Ok(state) => {
+                    result.state = state;
+                }
+                Err(e) => {
+                    warn!("raw TCP probe failed for {}:{}: {}; falling back to connect", target, port, e);
+                    // fall through to connect-based path below
+                    return self.scan_tcp_port_connect(result, target, port).await;
+                }
+            }
+            return Ok(result);
+        }
+
+        self.scan_tcp_port_connect(result, target, port).await
+    }
+
+    /// Standard application-layer TCP probe (connect-based, no raw sockets).
+    async fn scan_tcp_port_connect(
         &mut self,
         mut result: ComprehensiveProbeResult,
         target: IpAddr,
@@ -489,8 +526,12 @@ impl ProbeManager {
             grab_banner: self.manager_config.enable_banner_grabbing,
             ..Default::default()
         };
-        
-        match self.tcp_probe.probe_port(std::net::SocketAddr::new(target.into(), port), Some(tcp_options)).await {
+
+        match self
+            .tcp_probe
+            .probe_port(std::net::SocketAddr::new(target.into(), port), Some(tcp_options))
+            .await
+        {
             Ok(tcp_result) => {
                 result.state = tcp_result.base.state;
                 result.tcp_result = Some(tcp_result);
@@ -500,7 +541,7 @@ impl ProbeManager {
                 result.state = PortState::Filtered;
             }
         }
-        
+
         Ok(result)
     }
     
