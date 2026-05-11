@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use cynetmapper_core::{
     config::Config,
+    policy::ScanPolicy,
     types::{IpAddr, Protocol},
 };
 use cynetmapper_probes::{ComprehensiveProbeResult, ProbeManager};
@@ -22,8 +23,10 @@ impl ScannerApi {
         targets: Vec<IpAddr>,
         config: &Config,
     ) -> Result<Vec<IpAddr>, String> {
+        let config_arc = Arc::new(config.clone());
+        let policy = ScanPolicy::from_config(config).map_err(|e| e.to_string())?;
         let mut probe_manager =
-            ProbeManager::new(Arc::new(config.clone())).map_err(|e| e.to_string())?;
+            ProbeManager::with_policy(config_arc, policy).map_err(|e| e.to_string())?;
 
         let mut discovered_hosts = Vec::new();
         for target in targets {
@@ -48,8 +51,10 @@ impl ScannerApi {
         protocol: Protocol,
         config: &Config,
     ) -> Result<Vec<ComprehensiveProbeResult>, String> {
+        let config_arc = Arc::new(config.clone());
+        let policy = ScanPolicy::from_config(config).map_err(|e| e.to_string())?;
         let mut probe_manager =
-            ProbeManager::new(Arc::new(config.clone())).map_err(|e| e.to_string())?;
+            ProbeManager::with_policy(config_arc, policy).map_err(|e| e.to_string())?;
 
         let mut results = Vec::new();
         for target in targets {

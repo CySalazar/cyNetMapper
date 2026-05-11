@@ -1,13 +1,11 @@
 //! Core scanning engine for cyNetMapper
 
-use crate::config::{Config, ScanProfile};
+use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::evasion::{EvasionConfig, EvasionManager};
 use crate::network::NetworkScanner;
-use crate::rate_limiter::{AdaptiveRateLimiter, CongestionDetector, TokenBucketLimiter};
+use crate::policy::ScanPolicy;
 use crate::results::*;
 use crate::security::SecurityContext;
-use crate::timing::TimingController;
 use crate::types::{HostState, IpAddr, PortRange, PortState, Protocol, Target};
 
 use std::collections::HashMap;
@@ -21,25 +19,16 @@ use uuid::Uuid;
 
 /// Main scanning engine
 #[derive(Debug)]
-#[allow(dead_code)] // timing/rate-limit/evasion subsystems are constructed but
-                   // not yet wired into the active scanning path.
 pub struct Scanner {
     /// Scanner configuration
     config: Arc<Config>,
-    /// Network scanner instance
+    /// Network scanner instance (used for host discovery)
     network_scanner: NetworkScanner,
     /// Security context
+    #[allow(dead_code)] // consumed by security checks added in a later phase
     security_context: SecurityContext,
-    /// Timing engine
-    timing_engine: TimingController,
-    /// Adaptive rate limiter
-    rate_limiter: Arc<RwLock<AdaptiveRateLimiter>>,
-    /// Token bucket for burst control
-    token_bucket: Arc<RwLock<TokenBucketLimiter>>,
-    /// Congestion detector
-    congestion_detector: Arc<RwLock<CongestionDetector>>,
-    /// Evasion manager
-    evasion_manager: Arc<RwLock<EvasionManager>>,
+    /// Shared timing / rate-limit / evasion policy
+    policy: Arc<ScanPolicy>,
     /// Current scan results
     results: Arc<RwLock<ScanResults>>,
     /// Scan state
@@ -165,49 +154,14 @@ pub enum ScanEvent {
     ScanCancelled { scan_id: Uuid },
 }
 
-#[allow(dead_code)] // adaptive rate-limiting helpers are staged for a future
-                    // wire-up but are not part of the active scan path yet.
 impl Scanner {
     /// Create a new scanner with configuration
     pub fn new(config: Config) -> Result<Self> {
+        let policy = ScanPolicy::from_config(&config)?;
         let config = Arc::new(config);
         let network_scanner = NetworkScanner::new(Duration::from_secs(5));
         let security_context = SecurityContext::new(&config)?;
-        let timing_engine = TimingController::new(&config)?;
-        
-        // Initialize rate limiting components based on timing configuration
-        let timing_config = &config.timing;
-        let initial_pps = timing_config.rate_limit.unwrap_or(1000.0);
-        let max_pps = timing_config.advanced.max_parallelism as f64;
-        let min_pps = timing_config.advanced.min_parallelism as f64;
-        
-        let rate_limiter = Arc::new(RwLock::new(
-            AdaptiveRateLimiter::new(initial_pps, min_pps, max_pps)
-        ));
-        
-        let token_bucket = Arc::new(RwLock::new(
-            TokenBucketLimiter::new(
-                timing_config.advanced.max_parallelism.min(1000),
-                initial_pps
-            )
-        ));
-        
-        let congestion_detector = Arc::new(RwLock::new(
-            CongestionDetector::new()
-        ));
-        
-        // Initialize evasion manager based on scan profile
-        let evasion_config = match config.scan.profile {
-            ScanProfile::Stealth => EvasionConfig::stealth_profile(),
-            ScanProfile::Thorough => EvasionConfig::paranoid_profile(),
-            ScanProfile::Aggressive => EvasionConfig::firewall_evasion_profile(),
-            _ => EvasionConfig::default(),
-        };
-        
-        let evasion_manager = Arc::new(RwLock::new(
-            EvasionManager::new(evasion_config)
-        ));
-        
+
         let metadata = ScanMetadata {
             start_time: SystemTime::now(),
             scanner_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -218,24 +172,23 @@ impl Scanner {
             options: HashMap::new(),
             ..Default::default()
         };
-    
 
-        
         let results = Arc::new(RwLock::new(ScanResults::new(metadata)));
         let state = Arc::new(RwLock::new(ScanState::new()));
-        
+
         Ok(Self {
             config,
             network_scanner,
             security_context,
-            timing_engine,
-            rate_limiter,
-            token_bucket,
-            congestion_detector,
-            evasion_manager,
+            policy,
             results,
             state,
         })
+    }
+
+    /// Borrow the shared scan policy.
+    pub fn policy(&self) -> Arc<ScanPolicy> {
+        Arc::clone(&self.policy)
     }
 
     /// Start a scan with the given targets and options
@@ -496,61 +449,84 @@ impl Scanner {
         );
         
         let (tx, mut rx) = mpsc::channel(1000);
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(options.max_concurrency));
         let mut tasks = Vec::new();
-        
+
         for host in hosts {
             for &port in &port_list {
                 for &protocol in &options.protocols {
                     let tx = tx.clone();
-                    let semaphore = semaphore.clone();
-                    let scanner_clone = self.network_scanner.clone();
+                    let policy = Arc::clone(&self.policy);
                     let target_addr = match host.address {
                         IpAddr::V4(ip) => SocketAddr::V4(std::net::SocketAddrV4::new(ip, port)),
-                        IpAddr::V6(ip) => SocketAddr::V6(std::net::SocketAddrV6::new(ip, port, 0, 0)),
+                        IpAddr::V6(ip) => {
+                            SocketAddr::V6(std::net::SocketAddrV6::new(ip, port, 0, 0))
+                        }
                     };
-                    let timeout_duration = options.timeout;
-                    
+                    let base_timeout = options.timeout;
+
                     let task = tokio::spawn(async move {
-                        let _permit = semaphore.acquire().await.unwrap();
-                        
-                        let start_time = Instant::now();
-                        let result = match protocol {
-                            Protocol::Tcp => {
-                                timeout(timeout_duration, scanner_clone.test_tcp_connection(target_addr)).await
-                            },
-                            Protocol::Udp => {
-                                timeout(timeout_duration, scanner_clone.test_udp_connection(target_addr)).await
-                            },
-                            _ => {
-                                // Other protocols not implemented yet
+                        // Concurrency gate
+                        let _slot = match policy.acquire_probe_slot().await {
+                            Ok(slot) => slot,
+                            Err(e) => {
+                                warn!("policy.acquire_probe_slot failed: {}", e);
                                 return;
                             }
                         };
-                        let response_time = start_time.elapsed();
-                        
-                        let port_state = match result {
-                            Ok(Ok(conn_result)) => {
-                                if conn_result.success {
-                                    PortState::Open
-                                } else {
-                                    PortState::Closed
-                                }
-                            },
-                            Ok(Err(_)) | Err(_) => PortState::Filtered,
+
+                        // Rate-limit / pacing
+                        if let Err(e) = policy.wait_for_rate().await {
+                            warn!("policy.wait_for_rate failed: {}", e);
+                            return;
+                        }
+
+                        // Evasion delay (no-op if randomize_timing disabled)
+                        policy.pre_probe_delay().await;
+
+                        let bind_port = policy.random_source_port();
+                        let probe_timeout = policy.adaptive_timeout(base_timeout).await;
+                        let start_time = Instant::now();
+                        let port_state = match protocol {
+                            Protocol::Tcp => {
+                                crate::network::connect_tcp(target_addr, bind_port, probe_timeout)
+                                    .await
+                            }
+                            Protocol::Udp => {
+                                let payload = policy.random_udp_payload();
+                                crate::network::probe_udp(
+                                    target_addr,
+                                    bind_port,
+                                    &payload,
+                                    probe_timeout,
+                                )
+                                .await
+                            }
+                            _ => return,
                         };
-                        
+                        let response_time = start_time.elapsed();
+
+                        // Feed outcome back so the adaptive subsystems can react.
+                        match port_state {
+                            PortState::Open | PortState::Closed => {
+                                policy.record_success(response_time).await;
+                            }
+                            PortState::Filtered | PortState::OpenFiltered => {
+                                policy.record_timeout(probe_timeout).await;
+                            }
+                            _ => policy.record_error().await,
+                        }
+
                         let port_result = PortResult::new(target_addr, protocol, port_state)
                             .with_response_time(response_time);
-                        
+
                         let _ = tx.send(port_result).await;
                     });
-                    
+
                     tasks.push(task);
                 }
             }
         }
-        
+
         drop(tx); // Close the sender
         
         // Collect results
@@ -891,329 +867,6 @@ impl Scanner {
             "Scan resumed by user request"
         );
     }
-    
-    /// Wait for rate limiting before sending next probe
-    async fn wait_for_rate_limit(&self) {
-        // Use token bucket for burst control
-        self.token_bucket.write().await.consume().await;
-        
-        // Use adaptive rate limiter for congestion control
-        self.rate_limiter.write().await.wait_for_next().await;
-    }
-    
-    /// Record probe response for rate limiting adjustment
-    async fn record_probe_response(&self, response_time: Duration, success: bool) {
-        if success {
-            self.rate_limiter.write().await.record_response(response_time);
-            self.congestion_detector.write().await.record_rtt(response_time);
-        } else {
-            self.rate_limiter.write().await.record_timeout();
-        }
-    }
-    
-    /// Get optimal parallelism level based on current conditions
-    async fn get_optimal_parallelism(&self) -> usize {
-        let timing_config = &self.config.timing;
-        let is_congested = self.congestion_detector.read().await.is_congested();
-        
-        if is_congested {
-            // Reduce parallelism during congestion
-            timing_config.advanced.min_parallelism as usize
-        } else {
-            // Use effective parallelism from timing config
-            timing_config.effective_parallelism() as usize
-        }
-    }
-    
-    /// Perform parallel port scan with rate limiting
-    async fn parallel_port_scan(
-        &self,
-        host: &HostResult,
-        ports: &[u16],
-        protocol: Protocol,
-        options: &ScanOptions,
-    ) -> Result<Vec<PortResult>> {
-        let parallelism = self.get_optimal_parallelism().await.min(options.max_concurrency);
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(parallelism));
-        let mut tasks = Vec::new();
-        
-        for &port in ports {
-            let permit = semaphore.clone().acquire_owned().await.unwrap();
-            let host_addr = host.address;
-            let scanner = self.clone_for_task();
-            let opts = options.clone();
-            
-            let task = tokio::spawn(async move {
-                let _permit = permit; // Hold permit until task completes
-                
-                // Wait for rate limiting
-                scanner.wait_for_rate_limit().await;
-                
-                let start_time = Instant::now();
-                let result = scanner.scan_single_port(host_addr, port, protocol, &opts).await;
-                let response_time = start_time.elapsed();
-                
-                // Record response for rate limiting
-                scanner.record_probe_response(response_time, result.is_ok()).await;
-                
-                result
-            });
-            
-            tasks.push(task);
-        }
-        
-        // Collect results
-        let mut results = Vec::new();
-        for task in tasks {
-            match task.await {
-                Ok(Ok(port_result)) => results.push(port_result),
-                Ok(Err(e)) => {
-                    warn!("Port scan error: {}", e);
-                }
-                Err(e) => {
-                    warn!("Task join error: {}", e);
-                }
-            }
-        }
-        
-        Ok(results)
-    }
-    
-    /// Clone scanner for use in async tasks (lightweight clone)
-    fn clone_for_task(&self) -> ScannerTask {
-        ScannerTask {
-            config: self.config.clone(),
-            network_scanner: self.network_scanner.clone(),
-            rate_limiter: self.rate_limiter.clone(),
-            token_bucket: self.token_bucket.clone(),
-            congestion_detector: self.congestion_detector.clone(),
-        }
-    }
-    
-    /// Scan a single port with timeout and retries
-    async fn scan_single_port(
-        &self,
-        host: IpAddr,
-        port: u16,
-        protocol: Protocol,
-        options: &ScanOptions,
-    ) -> Result<PortResult> {
-        let mut last_error = None;
-        
-        for attempt in 0..=options.retries {
-            if attempt > 0 {
-                tokio::time::sleep(options.delay).await;
-            }
-            
-            match timeout(options.timeout, self.probe_port(host, port, protocol)).await {
-                Ok(Ok(state)) => {
-                    return Ok(PortResult {
-                          address: SocketAddr::new(host.into(), port),
-                          protocol,
-                          state,
-                          service: None,
-                          version: None,
-                          banner: None,
-                          response_time: Some(options.timeout),
-                          extra_info: HashMap::new(),
-                          timestamp: SystemTime::now(),
-                      });
-                }
-                Ok(Err(e)) => {
-                    last_error = Some(e);
-                }
-                Err(_) => {
-                     last_error = Some(Error::timeout(options.timeout.as_millis() as u64));
-                 }
-            }
-        }
-        
-        Err(last_error.unwrap_or_else(|| Error::timeout(options.timeout.as_millis() as u64)))
-    }
-    
-    /// Probe a single port with evasion techniques
-     async fn probe_port(&self, host: IpAddr, port: u16, protocol: Protocol) -> Result<PortState> {
-         let mut evasion_manager = self.evasion_manager.write().await;
-         
-         match protocol {
-             Protocol::Tcp => {
-                 // Apply TCP evasion techniques
-                 let target_addr = SocketAddr::new(host.into(), port);
-                 
-                 // Use custom source port if configured
-                  let _bind_addr = if let Some(source_ip) = evasion_manager.get_spoofed_source() {
-                     SocketAddr::new(source_ip.into(), 0)
-                 } else {
-                     SocketAddr::new("0.0.0.0".parse().unwrap(), 0)
-                 };
-                 
-                 // Apply timing randomization
-                 let delay = evasion_manager.get_random_delay();
-                 if delay > Duration::from_micros(0) {
-                     tokio::time::sleep(delay).await;
-                 }
-                 
-                 match tokio::net::TcpStream::connect(target_addr).await {
-                     Ok(_) => Ok(PortState::Open),
-                     Err(_) => Ok(PortState::Closed),
-                 }
-             }
-             Protocol::Udp => {
-                 // UDP scanning with evasion techniques
-                 use tokio::net::UdpSocket;
-                 
-                 let _bind_addr = if let Some(source_ip) = evasion_manager.get_spoofed_source() {
-                     format!("{}:0", source_ip)
-                 } else {
-                     "0.0.0.0:0".to_string()
-                 };
-                 
-                 let socket = UdpSocket::bind(&_bind_addr).await
-                       .map_err(|e| Error::Network(crate::error::NetworkError::SocketCreationFailed { reason: e.to_string() }))?;
-                   
-                 let target_addr = SocketAddr::new(host.into(), port);
-                 
-                 // Use custom payload if available
-                 let payload = evasion_manager.generate_random_payload();
-                 
-                 // Apply timing randomization
-                 let delay = evasion_manager.get_random_delay();
-                 if delay > Duration::from_micros(0) {
-                     tokio::time::sleep(delay).await;
-                 }
-                 
-                 socket.send_to(&payload, target_addr).await
-                     .map_err(|e| Error::Network(crate::error::NetworkError::PacketSendFailed { reason: e.to_string() }))?;
-                 
-                 // Wait for response with timeout
-                 let mut buf = [0u8; 1024];
-                 let timeout_duration = Duration::from_millis(5000);
-                 
-                 match tokio::time::timeout(timeout_duration, socket.recv_from(&mut buf)).await {
-                     Ok(Ok(_)) => Ok(PortState::Open),
-                     Ok(Err(_)) => Ok(PortState::Filtered),
-                     Err(_) => Ok(PortState::OpenFiltered),
-                 }
-             }
-             Protocol::Icmp => {
-                 // ICMP scanning placeholder
-                 Ok(PortState::OpenFiltered)
-             }
-             Protocol::Sctp => {
-                 // SCTP scanning placeholder
-                 Ok(PortState::OpenFiltered)
-             }
-         }
-     }
-}
-
-/// Lightweight scanner for async tasks
-#[derive(Clone)]
-#[allow(dead_code)]
-struct ScannerTask {
-    config: Arc<Config>,
-    network_scanner: NetworkScanner,
-    rate_limiter: Arc<RwLock<AdaptiveRateLimiter>>,
-    token_bucket: Arc<RwLock<TokenBucketLimiter>>,
-    congestion_detector: Arc<RwLock<CongestionDetector>>,
-}
-
-#[allow(dead_code)]
-impl ScannerTask {
-    async fn wait_for_rate_limit(&self) {
-        self.token_bucket.write().await.consume().await;
-        self.rate_limiter.write().await.wait_for_next().await;
-    }
-    
-    async fn record_probe_response(&self, response_time: Duration, success: bool) {
-        if success {
-            self.rate_limiter.write().await.record_response(response_time);
-            self.congestion_detector.write().await.record_rtt(response_time);
-        } else {
-            self.rate_limiter.write().await.record_timeout();
-        }
-    }
-    
-    async fn scan_single_port(
-        &self,
-        host: IpAddr,
-        port: u16,
-        protocol: Protocol,
-        options: &ScanOptions,
-    ) -> Result<PortResult> {
-        let mut last_error = None;
-        
-        for attempt in 0..=options.retries {
-            if attempt > 0 {
-                tokio::time::sleep(options.delay).await;
-            }
-            
-            match timeout(options.timeout, self.probe_port(host, port, protocol)).await {
-                Ok(Ok(state)) => {
-                    return Ok(PortResult {
-                          address: SocketAddr::new(host.into(), port),
-                          protocol,
-                          state,
-                          service: None,
-                          version: None,
-                          banner: None,
-                          response_time: Some(options.timeout),
-                          extra_info: HashMap::new(),
-                          timestamp: SystemTime::now(),
-                      });
-                }
-                Ok(Err(e)) => {
-                    last_error = Some(e);
-                }
-                Err(_) => {
-                     last_error = Some(Error::timeout(options.timeout.as_millis() as u64));
-                 }
-            }
-        }
-        
-        Err(last_error.unwrap_or_else(|| Error::timeout(options.timeout.as_millis() as u64)))
-    }
-    
-    async fn probe_port(&self, host: IpAddr, port: u16, protocol: Protocol) -> Result<PortState> {
-         match protocol {
-             Protocol::Tcp => {
-                  match tokio::net::TcpStream::connect(SocketAddr::new(host.into(), port)).await {
-                      Ok(_) => Ok(PortState::Open),
-                      Err(_) => Ok(PortState::Closed),
-                  }
-              }
-             Protocol::Udp => {
-                 // UDP scanning with basic socket approach
-                 use tokio::net::UdpSocket;
-                 
-                 let socket = UdpSocket::bind("0.0.0.0:0").await
-                       .map_err(|e| Error::Network(crate::error::NetworkError::SocketCreationFailed { reason: e.to_string() }))?;
-                   
-                   let target_addr = SocketAddr::new(host.into(), port);
-                   
-                   // Send basic UDP probe
-                   let payload = b"\x00\x00\x00\x00";
-                   socket.send_to(payload, target_addr).await
-                       .map_err(|e| Error::Network(crate::error::NetworkError::PacketSendFailed { reason: e.to_string() }))?;
-                 
-                 // Wait for response with timeout
-                 let mut buf = [0u8; 1024];
-                 let timeout_duration = Duration::from_millis(5000);
-                 
-                 match tokio::time::timeout(timeout_duration, socket.recv_from(&mut buf)).await {
-                     Ok(Ok(_)) => Ok(PortState::Open),
-                     Ok(Err(_)) => Ok(PortState::Filtered),
-                     Err(_) => Ok(PortState::OpenFiltered),
-                 }
-             }
-             Protocol::Icmp => {
-                 Ok(PortState::OpenFiltered)
-             }
-             Protocol::Sctp => {
-                 Ok(PortState::OpenFiltered)
-             }
-         }
-     }
 }
 
 impl ScanState {
